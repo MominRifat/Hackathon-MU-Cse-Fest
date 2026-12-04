@@ -107,3 +107,38 @@ class ScenarioSource(Protocol):
 
 class Clock(Protocol):
     def now(self) -> datetime: ...
+
+
+# ---------------------------------------------------------------- Reasoning port for the agent (R15)
+
+
+@dataclass(frozen=True)
+class ReasoningRequest:
+    """What the model is shown. Untrusted text (logs, commit messages, span attributes) travels as data,
+    each item tagged with its evidence id and any input-guardrail flag."""
+
+    incident_id: str
+    role: str  # triage | planner | executor | verifier
+    state: Mapping[str, Any]
+    allowed_actions: tuple[str, ...]
+    evidence_ids: tuple[str, ...]
+    untrusted: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class ReasoningOutput:
+    raw: str  # must parse as one JSON object; the output guardrail decides
+    tokens_in: int
+    tokens_out: int
+    model: str
+    tokens_estimated: bool = False
+
+
+class ReasoningUnavailable(Exception):
+    """The model cannot be reached: preserve the input, record the failure, route to manual review."""
+
+
+class Reasoner(Protocol):
+    name: str
+
+    def propose(self, request: ReasoningRequest) -> ReasoningOutput: ...

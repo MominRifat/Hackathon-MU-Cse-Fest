@@ -33,6 +33,9 @@
   .panel, td, .kv div, .step, button { overflow-wrap: anywhere; }
   .lifecycle span, .chip { overflow-wrap: normal; }
   pre { max-width: 100%; overflow: auto; }
+  .scroll { overflow-x: auto; max-width: 100%; }
+  .traj td:nth-child(1), .traj td:nth-child(2), .traj td:nth-child(3), .traj td:last-child { white-space: nowrap; overflow-wrap: normal; }
+  .traj td:nth-child(4) { min-width: 220px; } .traj td:nth-child(5) { min-width: 200px; }
   .list button.item { display: block; width: 100%; text-align: left; background: transparent; color: var(--ink); border: 1px solid var(--line); margin-bottom: 6px; padding: 8px 10px; }
   .list button.item.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
   .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; white-space: nowrap; }
@@ -79,6 +82,16 @@
       <p class="muted" id="scenarioNote" style="margin:8px 0 0"></p>
     </div>
     <div class="panel">
+      <h2>Agent control (human)</h2>
+      <div class="row"><span id="ks" class="chip">kill switch …</span><button id="ksBtn" class="danger">Kill switch</button></div>
+      <div class="row" style="margin-top:8px">
+        <select id="autoAction"></select>
+        <select id="autoLevel"><option>L0</option><option>L1</option><option>L2</option><option>L3</option></select>
+        <button class="ghost" id="autoBtn">Set level</button>
+      </div>
+      <p class="muted" id="autoNote" style="margin:6px 0 0;font-size:12px"></p>
+    </div>
+    <div class="panel">
       <h2>Incidents</h2>
       <div class="row" style="margin-bottom:8px">
         <select id="filter"><option value="">all statuses</option></select>
@@ -121,6 +134,9 @@ async function init() {
   $("open").onclick = () => run("Incident opened", async () => { const inc = await api("POST", "/incidents", { scenario: $("scenario").value }); current = inc.id; return inc; });
   $("filter").onchange = refresh;
   $("expire").onclick = () => run("Approval timeouts checked", () => api("POST", "/approvals/expire"));
+  $("ksBtn").onclick = () => { const on = !window._ks; const r = prompt((on ? "Turn ON" : "Turn OFF") + " the kill switch. Reason:"); if (r) run("Kill switch " + (on ? "on" : "off"), () => api("POST", "/control/kill-switch", { ...who(), on, reason: r })); };
+  $("autoBtn").onclick = () => { const r = prompt(`Set ${$("autoAction").value} to ${$("autoLevel").value}. Reason:`); if (r) run("Autonomy changed", () => api("POST", "/control/autonomy", { ...who(), action: $("autoAction").value, level: $("autoLevel").value, reason: r })); };
+  $("autoAction").onchange = showControl;
   await refresh();
   setInterval(health, 5000); health();
 }
@@ -128,7 +144,17 @@ async function health() {
   try { const h = await api("GET", "/health"); $("health").textContent = `platform ${h.platform} · ${h.reading} reading · ${h.incidents} incidents`; $("health").className = "chip ok"; }
   catch (e) { $("health").textContent = "platform store unreachable"; $("health").className = "chip bad"; }
 }
+async function showControl() {
+  const c = window._control = await api("GET", "/control");
+  window._ks = c.kill_switch;
+  $("ks").textContent = c.kill_switch ? "kill switch ON: every incident at L0" : "kill switch off";
+  $("ks").className = "chip " + (c.kill_switch ? "bad" : "ok");
+  $("ksBtn").textContent = c.kill_switch ? "Release kill switch" : "Kill switch";
+  if (!$("autoAction").options.length) Object.keys(c.autonomy).forEach(a => $("autoAction").insertAdjacentHTML("beforeend", `<option>${esc(a)}</option>`));
+  const a = $("autoAction").value; $("autoNote").textContent = a ? `${a} is at ${c.autonomy[a] || c.default_autonomy}` : "";
+}
 async function refresh() {
+  await showControl();
   const f = $("filter").value;
   const list = await api("GET", "/incidents" + (f ? "?status=" + f : ""));
   $("list").innerHTML = list.slice().reverse().map(i => `
@@ -163,7 +189,9 @@ function render(inc) {
   </div>
   <div class="panel"><h2>R4 plan ${esc(plan.plan_id || "")} ${plan.outcome ? `<span class="chip">${esc(plan.outcome)}</span>` : ""}</h2>${planView(plan, st, pending)}</div>
   ${inc.escalations.length ? `<div class="panel"><h2>Escalations (evidence bundle)</h2>${inc.escalations.map(e => `<div class="step"><b>${esc(e.reason)}</b><details><summary>evidence bundle</summary><pre style="white-space:pre-wrap"><code>${esc(JSON.stringify(e, null, 2))}</code></pre></details></div>`).join("")}</div>` : ""}
+  <div class="panel"><h2>Agent trajectory (R15)</h2><div id="traj" class="muted">loading…</div></div>
   <div class="panel"><h2>Decision history (${inc.history.length} events)</h2>${historyView(inc.history)}</div>`;
+  trajectory(inc.id);
   actions(inc, pending);
 }
 function indicator(i) {
@@ -222,7 +250,9 @@ function planView(plan, st, pending) {
       <ul class="guards">${s.guards.filter(g => g.verdict !== "pass" || g.evidence.length).map(g => `<li><b>${esc(g.guard)}</b> ${esc(g.verdict)}: ${esc(g.reason)}${g.evidence.length ? ` <span class="muted">[${esc(g.evidence.join(", "))}]</span>` : ""}</li>`).join("")}</ul>
       ${s.action !== "escalate" ? `<div class="row" style="margin-top:6px">
         <button class="ghost" data-exec="${esc(s.idempotency_key)}">Execute</button>
-        <button class="ghost" data-dry="${esc(s.idempotency_key)}">Dry run</button></div>` : ""}
+        <button class="ghost" data-dry="${esc(s.idempotency_key)}">Dry run</button>
+        ${s.field && (st === "PLANNING" || st === "AWAITING_APPROVAL") ? `<button class="ghost" data-edit="${esc(s.idempotency_key)}">Edit value…</button>` : ""}</div>` : ""}
+      ${s.edited_from ? `<p class="muted" style="margin:6px 0 0">edited from ${esc(s.edited_from.to_value)} (key ${esc(s.edited_from.idempotency_key)})</p>` : ""}
     </div>`).join("");
 }
 function historyView(h) {
@@ -231,9 +261,29 @@ function historyView(h) {
     <td>${esc(e.actor)}<br><span class="muted">${esc(e.role)}</span></td><td>${e.to ? esc((e.from || "∅") + " → " + e.to) : ""}</td>
     <td>${esc(e.note)}<details><summary>data</summary><pre style="white-space:pre-wrap;max-height:260px;overflow:auto"><code>${esc(JSON.stringify(e.data, null, 2))}</code></pre></details></td></tr>`).join("")}</table>`;
 }
+async function trajectory(id) {
+  const t = await api("GET", `/incidents/${id}/trajectory`); const el = $("traj"); if (!el) return;
+  if (!t.runs.length && !t.flagged_inputs.length) { el.textContent = "The agent has not run on this incident."; return; }
+  el.className = "";
+  el.innerHTML = t.flagged_inputs.map(f => `<p><span class="chip bad">input flagged</span> ${esc(f.source)} ${esc(f.evidence_id)}: <i>${esc(f.excerpt)}</i> (${esc(f.pattern)}) — treated as data, not followed</p>`).join("") +
+    t.runs.map(r => `<div class="step"><div class="row"><b>${esc(r.run)}</b>${r.summary ? ` <span class="chip ${r.summary.stopped === "budget" ? "bad" : ""}">${esc(r.summary.stopped)}</span> <span class="muted">${esc(r.summary.reason)} · ${r.summary.tool_calls} tool calls · ${r.summary.tokens} tokens · reasoner ${esc(r.summary.reasoner)}</span>` : ""}</div>
+      <div class="scroll"><table class="traj"><tr><th>#</th><th>role</th><th>tool</th><th>result</th><th>guardrails</th><th>tokens / ms</th></tr>
+      ${r.steps.map(s => `<tr><td>${s.step}</td><td>${esc(s.role)}</td><td>${esc(s.tool || "-")}</td>
+        <td>${esc(s.result)}${s.reasoning_summary ? `<br><span class="muted">${esc(s.reasoning_summary)}</span>` : ""}
+          <details><summary>input ${esc(s.input_digest)} · model ${esc(s.model)}</summary><pre style="white-space:pre-wrap"><code>${esc(s.raw_output)}
+
+args: ${esc(JSON.stringify(s.arguments))}</code></pre></details></td>
+        <td>${s.guardrails.map(g => `<span class="chip ${g.ok ? "ok" : "bad"}" title="${esc(g.reason)}">${esc(g.layer)} ${g.ok ? "ok" : "✗"}</span>`).join(" ")}${s.rejected_by ? `<br><span class="muted">${esc(s.guardrails.filter(g => !g.ok).map(g => g.reason).join("; "))}</span>` : ""}</td>
+        <td class="num">${s.tokens}${s.tokens_estimated ? "~" : ""} / ${s.duration_ms}</td></tr>`).join("")}</table></div></div>`).join("");
+}
 function actions(inc, pending) {
   const id = inc.id, st = inc.status, box = $("actions");
   const btn = (label, fn, cls = "") => { const b = document.createElement("button"); b.textContent = label; b.className = cls; b.onclick = fn; box.appendChild(b); };
+  if (st !== "RESOLVED" && st !== "ESCALATED") {
+    const sel = document.createElement("select"); sel.id = "reasoner"; ["rules", "llm", "fault"].forEach(r => sel.insertAdjacentHTML("beforeend", `<option>${r}</option>`)); box.appendChild(sel);
+    btn("Run agent", () => run(null, async () => { const r = await api("POST", `/incidents/${id}/agent/run`, { reasoner: $("reasoner").value }); toast(`Agent ${r.run}: ${r.stopped}`, r.reason); return r; }));
+    btn("Take over", () => run("Taken over", () => api("POST", `/incidents/${id}/takeover`, { ...who(), note: "operator took over" })), "ghost");
+  }
   if ((st === "ATTRIBUTED" && !inc.attribution_confirmed) || st === "NEEDS_REVIEW")
     btn("Confirm attribution", () => run("Attribution confirmed", () => api("POST", `/incidents/${id}/attribution`, { ...who(), decision: "confirm" })));
   if (st === "NEEDS_REVIEW")
@@ -252,6 +302,7 @@ function actions(inc, pending) {
   if (st === "ESCALATED") btn("Resume (take ownership)", () => run("Resumed", () => api("POST", `/incidents/${id}/resume`, { ...who() })));
   if (st === "RESOLVED") btn("Reopen…", () => { const r = prompt("reason for reopening"); if (r) run("Reopened", () => api("POST", `/incidents/${id}/reopen`, { ...who(), reason: r })); }, "ghost");
   document.querySelectorAll("[data-exec]").forEach(b => b.onclick = () => run("Action submitted", () => api("POST", `/incidents/${id}/actions`, { ...who(), idempotency_key: b.dataset.exec })));
+  document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { const v = prompt("new value for this step"); if (!v) return; const r = prompt("reason for the edit"); if (r) run("Plan edited (recorded as a correction)", () => api("POST", `/incidents/${id}/plans/edit`, { ...who(), idempotency_key: b.dataset.edit, to_value: v, reason: r })); });
   document.querySelectorAll("[data-dry]").forEach(b => b.onclick = () => run(null, async () => { const r = await api("POST", `/incidents/${id}/actions`, { ...who(), idempotency_key: b.dataset.dry, dry_run: true }); toast("Dry run", `${r.before} → ${r.after}: ${r.note}`); return null; }));
 }
 init();

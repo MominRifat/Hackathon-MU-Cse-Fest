@@ -95,6 +95,27 @@ class Reopen(Actor):
     reason: str = Field(min_length=1)
 
 
+class KillSwitch(Actor):
+    on: bool
+    reason: str = Field(min_length=1)
+
+
+class AutonomyChange(Actor):
+    action: str = Field(min_length=1)
+    level: Literal["L0", "L1", "L2", "L3"]
+    reason: str = Field(min_length=1)
+
+
+class AgentRun(BaseModel):
+    reasoner: Optional[Literal["rules", "llm", "fault"]] = None
+
+
+class PlanEdit(Actor):
+    idempotency_key: str = Field(min_length=1)
+    to_value: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
 def create_app(platform: Optional[Platform] = None) -> FastAPI:
     app = FastAPI(title="CHA-BAGAN OPS AI", version="0.4.0",
                   description="Observe -> attribute -> decide -> remediate -> verify, with a human at every "
@@ -250,6 +271,54 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
         svc = plat().service
         svc.reopen(incident_id, body.actor, body.role, body.reason)
         return svc.get(incident_id)
+
+    # ------------------------------------------------------------- agent (R15) and human control (R16)
+
+    @app.get("/control")
+    def control():
+        return plat().service.control()
+
+    @app.post("/control/kill-switch")
+    def kill_switch(body: KillSwitch):
+        return plat().service.set_kill_switch(body.on, body.actor, body.role, body.reason)
+
+    @app.post("/control/autonomy")
+    def autonomy(body: AutonomyChange):
+        return plat().service.set_autonomy(body.action, body.level, body.actor, body.role, body.reason)
+
+    @app.post("/incidents/{incident_id}/agent/run")
+    def agent_run(incident_id: str, body: AgentRun = AgentRun()):
+        p = plat()
+        p.service.get(incident_id)  # 404 before anything runs
+        return p.agent(body.reasoner).run(incident_id)
+
+    @app.post("/incidents/{incident_id}/takeover")
+    def takeover(incident_id: str, body: Resume):
+        svc = plat().service
+        svc.take_over(incident_id, body.actor, body.role, body.note)
+        return svc.get(incident_id)
+
+    @app.post("/incidents/{incident_id}/plans/edit")
+    def edit_plan(incident_id: str, body: PlanEdit):
+        svc = plat().service
+        step = svc.edit_plan(incident_id, body.idempotency_key, body.to_value, body.actor, body.role, body.reason)
+        return {"step": step, "incident": svc.get(incident_id)}
+
+    @app.get("/incidents/{incident_id}/trajectory")
+    def trajectory(incident_id: str):
+        """Every agent run, step by step: input digest, reasoning summary, tool, arguments, result,
+        guardrail decisions, duration and tokens; plus flagged inputs."""
+        hist = plat().service.history(incident_id)
+        runs: dict[str, dict] = {}
+        for h in hist:
+            d = h["data"]
+            if h["type"] == "agent_step":
+                runs.setdefault(d["run"], {"run": d["run"], "steps": []})["steps"].append({"seq": h["seq"],
+                                                                                          "at": h["at"], **d})
+            elif h["type"] == "agent_stopped":
+                runs.setdefault(d["run"], {"run": d["run"], "steps": []})["summary"] = d
+        flags = [{"seq": h["seq"], "at": h["at"], **h["data"]} for h in hist if h["type"] == "input_flagged"]
+        return {"incident": incident_id, "runs": list(runs.values()), "flagged_inputs": flags}
 
     @app.post("/approvals/expire")
     def expire():

@@ -11,7 +11,7 @@ and the store checks every transition atomically.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Mapping, Optional
 
@@ -27,10 +27,11 @@ from chabagan.core.lifecycle import (ATTRIBUTED as S_ATTRIBUTED, ATTRIBUTING, AW
                                      EXECUTING, NEEDS_REVIEW, PLANNING, RESOLVED, VERIFYING, IncidentState, fold)
 from chabagan.core.planner import Plan, PlanStep, build_plan, candidates
 from chabagan.core.ports import AuditStore, Clock, LogInterpreter, NewEvent, RemediationFactory, ScenarioSource
-from chabagan.core.safety import REFUSE, SafetyContext, SafetyDecision, SafetyPolicy, build_context, evaluate
+from chabagan.core.safety import AUTONOMY_LEVELS, REFUSE, SafetyContext, SafetyDecision, SafetyPolicy, build_context, evaluate
 from chabagan.core.slo import SLOConfig
 
 SEVERITIES = ("SEV-1", "SEV-2", "SEV-3")
+CONTROL = "CONTROL"  # the platform-wide control stream: kill switch and autonomy changes (human decisions)
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,52 @@ class IncidentService:
         self.settings = settings
         self._analyses: dict[str, tuple[ScenarioBundle, Analysis]] = {}
 
+    # ------------------------------------------------------------------ control (kill switch, autonomy)
+
+    def control(self) -> dict:
+        """Kill switch and per-action autonomy, folded from the control stream over the configured base."""
+        kill = self.policy.kill_switch
+        levels = dict(self.policy.autonomy_per_action)
+        changes = []
+        for e in self.store.load(CONTROL):
+            if e.event_type == "kill_switch_changed":
+                kill = bool(e.data["on"])
+            elif e.event_type == "autonomy_changed":
+                levels[e.data["action"]] = e.data["level"]
+            changes.append({"seq": e.seq, "type": e.event_type, "at": _iso(e.timestamp), "actor": e.actor,
+                            "role": e.role, "note": e.note, "data": dict(e.data)})
+        return {"kill_switch": kill, "autonomy": levels, "default_autonomy": self.policy.default_autonomy,
+                "changes": changes}
+
+    def _policy(self):
+        c = self.control()
+        return replace(self.policy, kill_switch=c["kill_switch"], autonomy_per_action=c["autonomy"])
+
+    def set_kill_switch(self, on: bool, actor: str, role: str, reason: str) -> dict:
+        self._human(actor, role, "press the kill switch")
+        if not reason:
+            raise InvalidInput("reason is required", detail="state why the kill switch changes")
+        self._require_store()
+        self.store.append(CONTROL, [NewEvent("kill_switch_changed", actor, role, reason, {"on": bool(on)})],
+                          self.clock.now(), None)
+        return self.control()
+
+    def set_autonomy(self, action: str, level: str, actor: str, role: str, reason: str) -> dict:
+        from chabagan.core.actions import CATALOG
+        if action not in CATALOG:
+            raise NotFound(f"action {action!r} is not on the recovery ladder", detail="use a catalogued action")
+        if level not in AUTONOMY_LEVELS:
+            raise InvalidInput(f"level {level!r} is not valid", detail=f"use one of {', '.join(AUTONOMY_LEVELS)}")
+        if not reason:
+            raise InvalidInput("reason is required", detail="state why the autonomy level changes")
+        self._human(actor, role, "change an autonomy level")
+        self._require_store()
+        previous = self.control()["autonomy"].get(action, self.policy.default_autonomy)
+        self.store.append(CONTROL, [NewEvent("autonomy_changed", actor, role, reason,
+                                             {"action": action, "level": level, "previous": previous})],
+                          self.clock.now(), None)
+        return self.control()
+
     # ------------------------------------------------------------------ plumbing
 
     def _require_store(self) -> None:
@@ -108,7 +155,7 @@ class IncidentService:
             raise InvalidInput("incident id is required", detail="give an id such as INC-001")
         self._require_store()
         events = self.store.load(incident_id)
-        if not events:
+        if not events or incident_id == CONTROL:
             raise NotFound(f"incident {incident_id} was not found", detail="no incident with this id exists; "
                            "the platform does not substitute another")
         return fold(incident_id, events)
@@ -174,6 +221,13 @@ class IncidentService:
     def _plan_actions(self, st: IncidentState, bundle: ScenarioBundle, an: Analysis) -> dict[str, ProposedAction]:
         attr = self._attribution(st, bundle, an)
         acts = {a.idempotency_key: a for a in candidates(attr, an.blast)}
+        for e in st.events:  # human edits of a plan step are corrections: the edited action gets its own key
+            if e.event_type == "plan_edited" and e.data["original_key"] in acts:
+                orig = acts[e.data["original_key"]]
+                e_actor = e.actor
+                acts[e.data["key"]] = replace(orig, idempotency_key=e.data["key"], to_value=e.data["to_value"],
+                                              also_reverts=(), rationale=[*orig.rationale,
+                                                                          f"edited by {e_actor}: {e.note}"])
         esc = f"escalate:{st.incident_id}"
         acts[esc] = ProposedAction("escalate", target="on-call", idempotency_key=esc, blast_radius="none",
                                    rationale=["hand over to a human"])
@@ -211,7 +265,7 @@ class IncidentService:
         else:
             events.append(NewEvent("cause_declined", actor, "platform", attr.summary, attribution_record(attr),
                                    NEEDS_REVIEW))
-            preview = revert_preview(attr, self.policy, build_context(
+            preview = revert_preview(attr, self._policy(), build_context(
                 bundle.context, bundle.telemetry.metrics, bundle.evidence, now=decision_time))
             if preview is not None:
                 events.append(NewEvent("safety_preview", actor, "platform", preview.headline(), {
@@ -308,7 +362,7 @@ class IncidentService:
         failed += [ProposedAction("roll_back", target=c.object_ref, field=c.field, to_value=c.current_value,
                                   idempotency_key=f"platform:{c.change_ref}")
                    for c in bundle.evidence.changes if c.source == "platform"]
-        plan = build_plan(attr, an.blast, self.policy, self._safety_ctx(st, bundle), st.incident_id,
+        plan = build_plan(attr, an.blast, self._policy(), self._safety_ctx(st, bundle), st.incident_id,
                           self._plan_revision(st), failed, st.refused_actions)
         record = {"plan_id": plan.plan_id, "revision": self._plan_revision(st), "outcome": plan.outcome,
                   "steps": [_decision_record(s) for s in plan.steps], "skipped": list(plan.skipped),
@@ -389,7 +443,7 @@ class IncidentService:
         if extra_approval:
             ctx = SafetyContext(ctx.now, ctx.human_principals, ctx.controllers, ctx.metrics, ctx.evidence,
                                 tuple(sorted(set(ctx.approvals) | {key})))
-        return evaluate(action, self.policy, ctx)
+        return evaluate(action, self._policy(), ctx)
 
     def decide_approval(self, incident_id: str, key: str, actor: str, role: str, decision: str = "approve",
                         note: str = "") -> dict:
@@ -429,7 +483,7 @@ class IncidentService:
         """Approval timeout: never auto-approve; escalate (agent.yaml approvals.on_timeout)."""
         expired = []
         now = self.clock.now()
-        for incident_id in self.store.incident_ids():
+        for incident_id in self.incident_ids():
             st = fold(incident_id, self.store.load(incident_id))
             if st.status != AWAITING_APPROVAL:
                 continue
@@ -482,8 +536,13 @@ class IncidentService:
                                    detail="; ".join(r.reason for r in d.needs_approval)
                                           + f"; approver roles: {', '.join(self.settings.human_roles)}",
                                    state=st.status)
-        # 5. state preconditions
-        if st.status != EXECUTING:
+        # 5. state preconditions (an autonomy change by a human may let a held action run: recorded)
+        lead: list[NewEvent] = []
+        if st.status == AWAITING_APPROVAL and key not in st.approvals:
+            lead.append(NewEvent("status_changed", actor, role,
+                                 f"{step['action']} no longer needs approval under the current autonomy "
+                                 f"levels; running within guardrails", {"idempotency_key": key}, EXECUTING))
+        elif st.status != EXECUTING:
             raise InvalidTransition(f"{incident_id} is {st.status}, not {EXECUTING}",
                                     detail="an action runs only after its plan step was approved or allowed",
                                     state=st.status)
@@ -514,7 +573,7 @@ class IncidentService:
                              "guards": [{"guard": r.guard, "reason": r.reason} for r in d.results]},
         }
         try:
-            self._append(st, [
+            self._append(st, lead + [
                 NewEvent("action_executed", actor, role,
                          f"{action.action} {action.target} {action.field or ''}: {res.before} -> {res.after}",
                          outcome),
@@ -619,7 +678,95 @@ class IncidentService:
                      S_ATTRIBUTED if a.status == ATTRIBUTED else NEEDS_REVIEW),
         ])
 
+    # ------------------------------------------------------------------ human checkpoints for the agent (R15)
+
+    def edit_plan(self, incident_id: str, key: str, to_value: str, actor: str, role: str, reason: str) -> dict:
+        """A human edits one plan step before execution. The edit is stored as a correction: the edited
+        step gets its own idempotency key and its own safety decision; the original stays in history."""
+        if not to_value or not reason:
+            raise InvalidInput("to_value and reason are required", detail="state the new value and why")
+        st = self._state(incident_id)
+        original = self._step_record(st, key)
+        self._human(actor, role, "edit a plan")
+        if st.status not in (PLANNING, AWAITING_APPROVAL):
+            raise InvalidTransition(f"{incident_id} is {st.status}; a plan can be edited before execution only",
+                                    state=st.status)
+        if original["action"] == "escalate" or original.get("field") is None:
+            raise InvalidInput(f"{original['action']} has no value to edit", detail="edit a step that sets a value")
+        n = sum(1 for e in st.events if e.event_type == "plan_edited") + 1
+        new_key = f"{key.split(':edit-')[0]}:edit-{n}"
+        bundle, an = self._scenario(st.scenario)
+        orig_action = self._plan_actions(st, bundle, an)[key]
+        edited = replace(orig_action, idempotency_key=new_key, to_value=to_value, also_reverts=(),
+                         rationale=[*orig_action.rationale, f"edited by {actor}: {reason}"])
+        d = evaluate(edited, self._policy(), self._safety_ctx(st, bundle))
+        step = {**_decision_record(PlanStep(original["order"], d)), "edited_from": dict(original)}
+        events = [NewEvent("plan_edited", actor, role, reason,
+                           {"original_key": key, "key": new_key, "to_value": to_value, "step": step})]
+        if st.status == AWAITING_APPROVAL and d.verdict != REFUSE:
+            events.append(NewEvent("approval_requested", actor, role, f"edited step {new_key} needs approval",
+                                   {"idempotency_key": new_key, "approver_roles": list(self.settings.human_roles),
+                                    "blocking": _blocking(d), "expires_at": _iso(self.clock.now() + timedelta(
+                                        minutes=self.settings.approval_timeout_minutes))}))
+        self._append(st, events)
+        return step
+
+    def take_over(self, incident_id: str, actor: str, role: str, note: str = "") -> None:
+        st = self._state(incident_id)
+        self._human(actor, role, "take over from the agent")
+        self._append(st, [NewEvent("agent_taken_over", actor, role, note or f"{actor} took over from the agent", {})])
+
+    def escalate(self, incident_id: str, actor: str, role: str, reason: str,
+                 extra: Optional[Mapping[str, Any]] = None) -> str:
+        """Stop automatic handling. Reachable from any status that may lead to ESCALATED."""
+        st = self._state(incident_id)
+        bundle, an = self._scenario(st.scenario)
+        events = []
+        if st.status == S_ATTRIBUTED:
+            events.append(NewEvent("status_changed", actor, role, "planning stopped before it began", {}, PLANNING))
+        elif st.status not in (PLANNING, AWAITING_APPROVAL, EXECUTING, VERIFYING):
+            return st.status  # NEEDS_REVIEW / ESCALATED / RESOLVED: a human already owns it
+        esc = self._escalation(st, actor, role, an, self._attribution(st, bundle, an), reason)
+        events.append(NewEvent(esc.event_type, esc.actor, esc.role, esc.note, {**esc.data, **(extra or {})},
+                               ESCALATED))
+        self._append(st, events)
+        return st.status
+
+    def record(self, incident_id: str, event_type: str, actor: str, note: str, data: Mapping[str, Any]) -> None:
+        """Processing records written by the agent (trajectory steps, flagged inputs). They never change status."""
+        if event_type not in ("agent_step", "input_flagged", "agent_stopped", "processing_failed"):
+            raise Forbidden(f"{event_type} cannot be written by the agent",
+                            detail="the agent changes state only through tools and human decisions")
+        st = self._state(incident_id)
+        self._append(st, [NewEvent(event_type, actor, "agent", note, data)])
+
+    def decision_for(self, incident_id: str, key: str) -> str:
+        """The safety chain's verdict for a plan step under the current policy and approvals (read only)."""
+        st = self._state(incident_id)
+        self._step_record(st, key)
+        d = self._decide(st, key)
+        return "pass" if d.may_execute_automatically else d.verdict
+
+    def known_evidence_ids(self, incident_id: str) -> set[str]:
+        st = self._state(incident_id)
+        bundle, _ = self._scenario(st.scenario)
+        return bundle.evidence.ids() | {m.id for m in bundle.telemetry.metrics}
+
+    def bundle_for(self, incident_id: str) -> ScenarioBundle:
+        return self._scenario(self._state(incident_id).scenario)[0]
+
+    def actions_executed_since(self, since: datetime, actor: Optional[str] = None) -> int:
+        n = 0
+        for iid in self.incident_ids():
+            for e in self.store.load(iid):
+                if e.event_type == "action_executed" and e.timestamp >= since and (actor is None or e.actor == actor):
+                    n += 1
+        return n
+
     # ------------------------------------------------------------------ reads (never touch the monitored service)
+
+    def incident_ids(self) -> list[str]:
+        return [i for i in self.store.incident_ids() if i != CONTROL]
 
     def get(self, incident_id: str) -> dict:
         st = self._state(incident_id)
@@ -638,7 +785,7 @@ class IncidentService:
 
     def list(self, status: Optional[str] = None, severity: Optional[str] = None) -> list[dict]:
         out = []
-        for incident_id in self.store.incident_ids():
+        for incident_id in self.incident_ids():
             st = fold(incident_id, self.store.load(incident_id))
             if (status and st.status != status) or (severity and st.severity != severity):
                 continue

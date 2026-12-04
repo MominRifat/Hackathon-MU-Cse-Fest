@@ -4,6 +4,8 @@
 
 reasoning:
   adapter: rules            # rules | llm | fault   (fault replays fixtures/agentic/llm-faults.json)
+  llm:                      # provider, model, endpoint and key come from .env (LLM_PROVIDER, LLM_MODEL, ...)
+    timeout_seconds: 30
 
 autonomy:                   # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
   default: L1
@@ -20,9 +22,9 @@ autonomy:                   # L0 observe · L1 suggest · L2 act with approval �
   kill_switch: false        # true drops every incident to L0
 
 tools:                      # allowlist; anything else is refused
-  read: [query_metrics, query_logs, get_trace, list_changes, get_revision]
+  read: [get_incident, query_metrics, query_logs, get_trace, list_changes, get_revision]
   propose: [propose_attribution, propose_plan, ask_operator]
-  write: [open_revert_pr, apply_simulated_action]   # each needs dry_run and an idempotency key
+  write: [open_revert_pr, apply_simulated_action, verify_recovery]   # each needs dry_run and an idempotency key
 
 budgets:                    # per incident unless stated
   max_agent_steps: 12

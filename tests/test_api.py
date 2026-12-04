@@ -98,3 +98,21 @@ def test_reference_endpoints(tmp_path):
     assert {r["commit"] for r in revs} >= {"a41f9c2"}
     assert_error(c.get("/revisions", params={"scenario": "A", "repository": "nope"}), 404, "NOT_FOUND")
     assert c.get("/").status_code == 200
+
+
+def test_agent_control_and_trajectory_over_http(tmp_path):
+    c, _ = client(tmp_path)
+    iid = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    c.post(f"/incidents/{iid}/attribution", json=SRE)
+    r = c.post(f"/incidents/{iid}/agent/run", json={"reasoner": "fault"}).json()
+    assert r["stopped"] == "budget" and r["status"] == "ESCALATED"
+    t = c.get(f"/incidents/{iid}/trajectory").json()
+    assert t["runs"][0]["summary"]["stopped"] == "budget" and len(t["runs"][0]["steps"]) == len(r["trajectory"])
+    assert_error(c.post("/control/kill-switch", json={"actor": "chabagan-agent", "role": "platform", "on": True,
+                                                      "reason": "x"}), 403, "FORBIDDEN")
+    assert c.post("/control/kill-switch", json={**IC, "on": True, "reason": "drill"}).json()["kill_switch"] is True
+    assert c.post("/control/autonomy", json={**IC, "action": "roll_back", "level": "L3",
+                                             "reason": "drill"}).json()["autonomy"]["roll_back"] == "L3"
+    assert_error(c.post("/control/autonomy", json={**IC, "action": "kubectl_delete", "level": "L3",
+                                                   "reason": "x"}), 404, "NOT_FOUND")
+    assert_error(c.post(f"/incidents/{iid}/agent/run", json={"reasoner": "shell"}), 422, "INVALID_INPUT")

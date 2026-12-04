@@ -8,6 +8,7 @@ import yaml
 
 from chabagan.adapters.config_yaml import DEFAULT_PATH as SLO_PATH
 from chabagan.adapters.config_yaml import load_raw
+from chabagan.core.agent import Budgets
 from chabagan.core.incident import ServiceSettings
 from chabagan.core.safety import AUTONOMY_LEVELS, SafetyPolicy
 
@@ -60,3 +61,21 @@ def load_service_settings(agent_path: Optional[Path] = None) -> ServiceSettings:
         max_remediation_attempts=attempts,
         approval_timeout_minutes=float(approvals.get("timeout_minutes", ServiceSettings.approval_timeout_minutes)),
     )
+
+
+def load_agent_settings(agent_path: Optional[Path] = None) -> tuple[Budgets, frozenset[str], str, float]:
+    """(budgets, tool allowlist, reasoning adapter name, llm timeout) from config/agent.yaml."""
+    raw = load_agent_raw(agent_path)
+    b = raw.get("budgets") or {}
+    budgets = Budgets(**{k: type(getattr(Budgets, k))(v) for k, v in b.items() if hasattr(Budgets, k)})
+    for k in ("max_agent_steps", "max_tool_calls", "max_tokens", "max_identical_plans", "max_actions_per_hour"):
+        if getattr(budgets, k) < 1:
+            raise ValueError(f"budgets.{k} must be at least 1")
+    tools = raw.get("tools") or {}
+    allowlist = frozenset(str(t) for group in ("read", "propose", "write") for t in (tools.get(group) or []))
+    reasoning = raw.get("reasoning") or {}
+    adapter = str(reasoning.get("adapter", "rules"))
+    if adapter not in ("rules", "llm", "fault"):
+        raise ValueError(f"reasoning.adapter {adapter!r} must be rules, llm or fault")
+    timeout = float((reasoning.get("llm") or {}).get("timeout_seconds", 30))
+    return budgets, allowlist, adapter, timeout

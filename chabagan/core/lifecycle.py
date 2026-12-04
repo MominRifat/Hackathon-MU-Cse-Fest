@@ -44,11 +44,13 @@ PROCESSING_EVENTS = frozenset({
     "incident_detected", "indicator_computed", "cause_attributed", "cause_declined", "severity_changed",
     "plan_proposed", "approval_requested", "action_executed", "action_replayed", "action_refused",
     "recovery_verified", "verification_failed", "incident_escalated", "safety_preview",
-    "closure_refused", "status_changed", "processing_failed",
+    "closure_refused", "status_changed", "processing_failed", "agent_step", "input_flagged",
+    "agent_stopped",
 })
 DECISION_EVENTS = frozenset({
     "attribution_confirmed", "attribution_corrected", "action_approved", "action_rejected",
     "incident_resolved", "incident_resumed", "incident_reopened", "autonomy_changed",
+    "kill_switch_changed", "plan_edited", "agent_taken_over",
 })
 
 
@@ -138,6 +140,10 @@ def fold(incident_id: str, events: list[HistoryEvent]) -> IncidentState:
         elif t == "plan_proposed":
             st.plan = dict(d)
             st.approvals = set()
+        elif t == "plan_edited":
+            steps = [d["step"] if s_.get("idempotency_key") == d["original_key"] else s_
+                     for s_ in st.plan.get("steps", [])]
+            st.plan = {**st.plan, "steps": steps, "edits": [*st.plan.get("edits", []), dict(d)]}
         elif t == "action_approved":
             st.approvals.add(d["idempotency_key"])
         elif t == "action_executed":
