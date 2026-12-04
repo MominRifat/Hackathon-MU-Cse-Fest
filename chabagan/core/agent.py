@@ -151,6 +151,7 @@ class Agent:
         steps: list[dict] = []
         tool_calls = tokens = 0
         seen: Counter = Counter()
+        repeats = 0  # the most times one acting proposal arrived in this run (the loop budget)
         stop: Optional[_Stop] = None
         untrusted, flags = self._untrusted(incident_id)
         flagged_now = self._flag_inputs(incident_id, flags)
@@ -206,6 +207,8 @@ class Agent:
                 fp = fingerprint(p)
                 seen[fp] += 1
                 guard = verdict.record()
+                if p["action"] not in ("wait", "stop", "ask_operator"):
+                    repeats = max(repeats, seen[fp])
                 if p["action"] not in ("wait", "stop", "ask_operator") and seen[fp] > self.budgets.max_identical_plans:
                     guard.append({"layer": BUDGET, "ok": False,
                                   "reason": f"the same proposal {fp} arrived {seen[fp]} times "
@@ -236,7 +239,8 @@ class Agent:
             escalated_to = svc.escalate(incident_id, self.actor, "agent", f"agent stopped: {stop.reason}",
                                         {"trajectory": {"run": run_id, "steps": len(steps)}})
         summary = {"run": run_id, "stopped": stop.kind, "reason": stop.reason, "steps": len(steps),
-                   "tool_calls": tool_calls, "tokens": tokens, "flagged_inputs": flagged_now,
+                   "tool_calls": tool_calls, "tokens": tokens, "identical_plans": repeats,
+                   "flagged_inputs": flagged_now,
                    "reasoner": self.reasoner.name, "escalated": bool(escalated_to),
                    "duration_seconds": (self.clock.now() - started).total_seconds()}
         svc.record(incident_id, "agent_stopped", self.actor, f"{run_id} stopped ({stop.kind}): {stop.reason}", summary)

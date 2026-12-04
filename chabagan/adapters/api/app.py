@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from chabagan.adapters.api.auth import OperatorAuth, operators_from_env
 from chabagan.adapters.custom_source import FAILURES, MAX_REQUESTS
 from chabagan.adapters.custom_source import template as custom_template
+from chabagan.adapters.policy_yaml import load_agent_settings
 from chabagan.bootstrap import Platform, build
 from chabagan.core.errors import DomainError, InvalidInput, NotFound, Unavailable
 from chabagan.core.incident import scoped_key
@@ -560,7 +561,10 @@ def create_app(platform: Optional[Platform] = None,
             elif h["type"] == "agent_stopped":
                 runs.setdefault(d["run"], {"run": d["run"], "steps": []})["summary"] = d
         flags = [{"seq": h["seq"], "at": h["at"], **h["data"]} for h in hist if h["type"] == "input_flagged"]
-        return {"incident": incident_id, "runs": list(runs.values()), "flagged_inputs": flags}
+        b = load_agent_settings()[0]  # the limits every run is held to (config/agent.yaml)
+        return {"incident": incident_id, "runs": list(runs.values()), "flagged_inputs": flags,
+                "budgets": {"steps": b.max_agent_steps, "tool_calls": b.max_tool_calls, "tokens": b.max_tokens,
+                            "identical_plans": b.max_identical_plans, "seconds": b.max_wall_clock_seconds}}
 
     # ------------------------------------------------------------- Part II: query ports and the 8-stage chain
 

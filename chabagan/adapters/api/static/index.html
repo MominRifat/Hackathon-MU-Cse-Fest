@@ -1296,11 +1296,22 @@ async function trajectory(id) {
   const t = await api("GET", `/incidents/${id}/trajectory`).catch(() => null); const el = $("traj"); if (!el || !t) return;
   if (!t.runs.length && !t.flagged_inputs.length) { el.innerHTML = `<div class="empty"><b>The agent has not run on this incident</b>Choose a reasoner at the top of the page and press “Run agent”.</div>`; return; }
   el.className = "";
+  /* One meter per limit the run is held to: used of allowed. Over the limit is red, the last fifth amber. */
+  const B = t.budgets || {};
+  const meter = (label, used, max, unit = "") => { if (used == null || !max) return "";
+    const over = used > max, near = !over && used / max >= 0.8;
+    return `<div><div class="tile-label">${esc(label)}</div><div style="font:600 14px var(--mono);margin-top:3px">${Number(used).toLocaleString()} / ${Number(max).toLocaleString()}${unit}</div>
+      <div class="bar ${over ? "bad" : near ? "warn" : ""}"><i style="width:${Math.min(100, Math.max(used > 0 ? 2 : 0, 100 * used / max)).toFixed(1)}%"></i></div></div>`; };
+  const meters = (r) => { const sm = r.summary || {}, tok = sm.tokens != null ? sm.tokens : r.steps.reduce((n, x) => n + (x.tokens || 0), 0);
+    const failed = r.steps.filter(x => x.rejected_by).length;
+    return `<div class="grid cols-4" style="margin:0 0 10px">${meter("Agent steps", r.steps.length, B.steps)}${meter("Tool calls", sm.tool_calls, B.tool_calls)}${meter("Tokens", tok, B.tokens)}${meter("Identical plans", sm.identical_plans, B.identical_plans)}</div>
+      <div class="row" style="margin-bottom:10px">${chip(failed ? `${failed} output${failed > 1 ? "s" : ""} rejected by a guardrail` : "no output was rejected", failed ? "bad" : "ok")}${sm.duration_seconds != null && B.seconds ? chip(`${sm.duration_seconds.toFixed(1)} s of ${B.seconds} s allowed`, "") : ""}${r.steps.some(x => x.tokens_estimated) ? chip("tokens estimated (~): no model reported a count", "") : ""}</div>`; };
   el.innerHTML = t.flagged_inputs.map(f => `<div class="next bad"><div class="say"><b>Input guardrail flagged ${esc(f.pattern)}</b><span class="t">${esc(f.source)} <code>${esc(f.evidence_id)}</code>: <i>${esc(f.excerpt)}</i>. Treated as untrusted data, never followed.</span></div></div>`).join("") +
     t.runs.map(r => `<div class="block"><div class="row between" style="margin-bottom:8px">
       <div class="row"><b>${esc(r.run)}</b>${r.summary ? chip(r.summary.stopped, r.summary.stopped === "budget" ? "bad" : "ok") : ""}</div>
       ${r.summary ? `<span class="muted small">${esc(r.summary.reason)} · ${r.summary.tool_calls} tool calls · ${r.summary.tokens} tokens · reasoner <code>${esc(r.summary.reasoner)}</code></span>` : ""}
     </div>
+    ${meters(r)}
     <div class="scroll"><table class="wide"><tr><th>#</th><th>Role</th><th>Tool</th><th>Result</th><th>Guardrails</th><th class="num">Tokens / ms</th></tr>
       ${r.steps.map(s => `<tr><td>${s.step}</td><td>${esc(s.role)}</td><td><code>${esc(s.tool || "-")}</code></td>
         <td>${esc(s.result)}${s.reasoning_summary ? `<br><span class="muted">${esc(s.reasoning_summary)}</span>` : ""}
