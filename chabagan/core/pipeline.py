@@ -20,6 +20,7 @@ from chabagan.core.attribution_adv import attribute, search_changes
 from chabagan.core.correlate import correlate
 from chabagan.core.guardrails import scan_input
 from chabagan.core.mechanism import classify, envoy_stats, error_table
+from chabagan.core.learning import rerank
 from chabagan.core.recovery import assess
 from chabagan.core.slo import BurnTier
 from chabagan.core.slo72 import SliSpec, evaluate_all
@@ -62,6 +63,7 @@ class Context:
     budget: QueryBudget
     out: dict = field(default_factory=dict)
     degraded: list[str] = field(default_factory=list)
+    corrections: tuple = ()
 
 
 class ChainEnded(Exception):
@@ -169,6 +171,9 @@ def attribute_stage(ctx: Context) -> str:
     ctx.out["attribute"] = {"error_table": [r.record() for r in rows if r.count or r.baseline],
                             "envoy_stats": stats, "mechanisms": [m.record() for m in mechs], **att,
                             "flagged_inputs": flags}
+    if ctx.corrections:  # R14: an earlier operator correction may change this ranking, visibly
+        ctx.out["attribute"] = rerank(ctx.out["attribute"], ctx.corrections)
+        att = ctx.out["attribute"]
     ctx.out["_changes"] = changes
     ctx.out["_mechs"] = mechs
     return f"{att['status']}: {att['summary'][:160]}"
@@ -280,8 +285,11 @@ STAGES: tuple[tuple[str, Callable[[Context], str]], ...] = (
 
 
 def run(ports: TelemetryPorts, slis: tuple[SliSpec, ...], ladder: tuple[BurnTier, ...],
-        settings: AnalysisSettings = AnalysisSettings(), tracer: Optional[Tracer] = None) -> dict:
-    ctx = Context(ports, slis, ladder, settings, QueryBudget(settings.max_queries, settings.max_items))
+        settings: AnalysisSettings = AnalysisSettings(), tracer: Optional[Tracer] = None,
+        keep_changes: bool = False, corrections: tuple = ()) -> dict:
+    """Run the chain. keep_changes also returns the change records under "_changes" (for the R11 saga)."""
+    ctx = Context(ports, slis, ladder, settings, QueryBudget(settings.max_queries, settings.max_items),
+                  corrections=tuple(corrections))
     records: list[StageRecord] = []
     ended = None
     for name, fn in STAGES:
@@ -305,6 +313,8 @@ def run(ports: TelemetryPorts, slis: tuple[SliSpec, ...], ladder: tuple[BurnTier
                 records.append(StageRecord(name, "ended", round((time.perf_counter() - t0) * 1000, 1), "",
                                            exc.reason))
     out = {k: v for k, v in ctx.out.items() if not k.startswith("_")}
+    if keep_changes:
+        out["_changes"] = list(ctx.out.get("_changes") or [])
     return {"scenario": ports.id, "title": ports.title, "decision_time": ports.decision_time.isoformat(),
             "stages": [r.__dict__ for r in records], "ended": {"stage": ended[0], "reason": ended[1]} if ended
             else None, "degraded": ctx.degraded, "query_budget": ctx.budget.record() | {"log": None}, **out}

@@ -1,0 +1,28 @@
+# The platform's own alerts as Prometheus rules (R13, statement Section 14B), scraped from /metrics.
+# Alert (1) uses the recording rules from GET /slo/export?format=prometheus (objective 99.9% -> budget 0.001).
+# The same three alerts are evaluated inside the platform (GET /meta) so they work without Prometheus.
+groups:
+  - name: cha-bagan-ops-meta
+    rules:
+      - alert: ChabaganIndicatorPageBurn            # (1) condition: page tier on both windows
+        expr: |
+          (slo:payments_availability:error_ratio:1h / 0.001 >= 14.4)
+          and (slo:payments_availability:error_ratio:5m / 0.001 >= 14.4)
+        for: 2m                                      # recovery: the 5m burn falls below 14.4
+        labels: {severity: page}
+        annotations: {summary: "payments availability burning the error budget at page rate (1h and 5m)"}
+      - alert: ChabaganWorkerStalledOrQueueOld       # (2) condition: stale heartbeat or old queue
+        expr: |
+          (time() - max(chabagan_heartbeat_timestamp_seconds) > 30) or (max(chabagan_outbox_oldest_ready_age_seconds) > 60)
+        for: 30s                                     # recovery: fresh heartbeat and queue age < 60s
+        labels: {severity: page}
+        annotations: {summary: "the outbox worker stalled or actions are waiting too long"}
+      - alert: ChabaganSelfHealRevertedPlatformAction  # (3) condition: a controller undid a platform write
+        expr: increase(chabagan_selfheal_reverts_total[15m]) > 0
+        labels: {severity: page}
+        annotations: {summary: "a GitOps controller reverted an action the platform applied"}
+      - alert: ChabaganDeadMansSwitch                 # fires when the platform stops reporting at all
+        expr: absent(chabagan_up) or (time() - max(chabagan_heartbeat_timestamp_seconds) > 120)
+        for: 1m
+        labels: {severity: page}
+        annotations: {summary: "no signal from CHA-BAGAN OPS: the platform itself may be down"}

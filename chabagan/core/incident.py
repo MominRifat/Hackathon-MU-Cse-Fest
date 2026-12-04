@@ -26,7 +26,10 @@ from chabagan.core.indicator import compute_from_requests
 from chabagan.core.lifecycle import (ATTRIBUTED as S_ATTRIBUTED, ATTRIBUTING, AWAITING_APPROVAL, DETECTED, ESCALATED,
                                      EXECUTING, NEEDS_REVIEW, PLANNING, RESOLVED, VERIFYING, IncidentState, fold)
 from chabagan.core.planner import Plan, PlanStep, build_plan, candidates
-from chabagan.core.ports import AuditStore, Clock, LogInterpreter, NewEvent, RemediationFactory, ScenarioSource
+from chabagan.core.learning import matching_plan_correction, plan_corrections
+from chabagan.core.notify import notifications_for
+from chabagan.core.ports import (AuditStore, Clock, LogInterpreter, NewEvent, OutboxMessage, RemediationFactory,
+                                 ScenarioSource)
 from chabagan.core.safety import AUTONOMY_LEVELS, REFUSE, SafetyContext, SafetyDecision, SafetyPolicy, build_context, evaluate
 from chabagan.core.slo import SLOConfig
 
@@ -41,6 +44,13 @@ class ServiceSettings:
     verification_hold_seconds: float = 300.0
     max_remediation_attempts: int = 3
     approval_timeout_minutes: float = 10.0
+    reuse_corrections: bool = True  # R14: a plan edit on an earlier incident shapes later plans (visibly)
+
+
+def scoped_key(incident_id: str, key: str) -> str:
+    """Idempotency is per incident: plan keys are derived from the change, so two incidents about the same
+    change would otherwise share a key and the second would be answered with the first one's outcome."""
+    return f"{incident_id}/{key}"
 
 
 def _iso(dt: datetime) -> str:
@@ -143,9 +153,12 @@ class IncidentService:
             raise Unavailable("the incident store cannot be reached", detail="the platform fails closed; no action "
                               "is taken while its own audit trail is unavailable")
 
-    def _append(self, st: IncidentState, events: list[NewEvent], idempotency=None):
+    def _append(self, st: IncidentState, events: list[NewEvent], idempotency=None, outbox: tuple = ()):
+        """Events, their idempotency record and the outbox messages they cause (notifications included)
+        commit in one transaction (Transactional Outbox)."""
         self._require_store()
-        written = self.store.append(st.incident_id, events, self.clock.now(), st.status, idempotency)
+        messages = list(outbox) + notifications_for(st.incident_id, events)
+        written = self.store.append(st.incident_id, events, self.clock.now(), st.status, idempotency, messages)
         st_new = fold(st.incident_id, self.store.load(st.incident_id))
         st.__dict__.update(st_new.__dict__)
         return written
@@ -222,7 +235,7 @@ class IncidentService:
         attr = self._attribution(st, bundle, an)
         acts = {a.idempotency_key: a for a in candidates(attr, an.blast)}
         for e in st.events:  # human edits of a plan step are corrections: the edited action gets its own key
-            if e.event_type == "plan_edited" and e.data["original_key"] in acts:
+            if e.event_type in ("plan_edited", "correction_reused") and e.data["original_key"] in acts:
                 orig = acts[e.data["original_key"]]
                 e_actor = e.actor
                 acts[e.data["key"]] = replace(orig, idempotency_key=e.data["key"], to_value=e.data["to_value"],
@@ -232,6 +245,28 @@ class IncidentService:
         acts[esc] = ProposedAction("escalate", target="on-call", idempotency_key=esc, blast_radius="none",
                                    rationale=["hand over to a human"])
         return acts
+
+    def _reuse_corrections(self, st: IncidentState, bundle: ScenarioBundle, plan: Plan) -> tuple[Plan, dict]:
+        """R14: a human's plan edit on an earlier incident is proposed again for the same action, target and
+        field. The reused value gets its own key and its own safety decision; nothing bypasses approval."""
+        if not self.settings.reuse_corrections:
+            return plan, {}
+        corrs = plan_corrections(self.store, [i for i in self.incident_ids() if i != st.incident_id])
+        if not corrs:
+            return plan, {}
+        steps, reused = [], {}
+        for s in plan.steps:
+            a = s.action
+            c = matching_plan_correction(corrs, a.action, a.target, a.field, a.to_value, st.incident_id)                 if a.field else None
+            if c is None:
+                steps.append(s)
+                continue
+            key = f"{a.idempotency_key}:learned-{c['incident']}"
+            edited = replace(a, idempotency_key=key, to_value=c["to_value"], also_reverts=(), rationale=[
+                *a.rationale, f"reused correction by {c['actor']} on {c['incident']}: {c['reason']}"])
+            steps.append(PlanStep(s.order, evaluate(edited, self._policy(), self._safety_ctx(st, bundle))))
+            reused[key] = c | {"original_key": a.idempotency_key}
+        return replace(plan, steps=tuple(steps)), reused
 
     def _plan_revision(self, st: IncidentState) -> int:
         return sum(1 for e in st.events if e.event_type == "plan_proposed") + 1
@@ -364,10 +399,17 @@ class IncidentService:
                    for c in bundle.evidence.changes if c.source == "platform"]
         plan = build_plan(attr, an.blast, self._policy(), self._safety_ctx(st, bundle), st.incident_id,
                           self._plan_revision(st), failed, st.refused_actions)
+        plan, reused = self._reuse_corrections(st, bundle, plan)
         record = {"plan_id": plan.plan_id, "revision": self._plan_revision(st), "outcome": plan.outcome,
-                  "steps": [_decision_record(s) for s in plan.steps], "skipped": list(plan.skipped),
-                  "basis": attr.summary}
-        events: list[NewEvent] = []
+                  "steps": [_decision_record(s) | ({"learned_from": reused[s.action.idempotency_key]}
+                                                   if s.action.idempotency_key in reused else {})
+                            for s in plan.steps], "skipped": list(plan.skipped), "basis": attr.summary}
+        events: list[NewEvent] = [
+            NewEvent("correction_reused", actor, role,
+                     f"{c['action']} {c['target']} {c['field']}: proposing {c['to_value']} instead of {c['from_value']} "
+                     f"because {c['actor']} corrected it on {c['incident']} ({c['reason']})",
+                     {"original_key": c["original_key"], "key": k, "to_value": c["to_value"], "correction": c})
+            for k, c in reused.items()]
         if st.status == S_ATTRIBUTED:
             events.append(NewEvent("status_changed", actor, role, "assembling a ladder plan", {}, PLANNING))
         events.append(NewEvent("plan_proposed", actor, role,
@@ -508,44 +550,13 @@ class IncidentService:
         st = self._state(incident_id)
         step = self._step_record(st, key)
         # 3. idempotency (before state: a replay after the incident moved on still gets the original outcome)
-        original = self.store.idempotent_outcome(key)
+        original = self.store.idempotent_outcome(scoped_key(incident_id, key))
         if original is not None:
             self._append(st, [NewEvent("action_replayed", actor, role,
                                        f"duplicate submission of {key}; side effect not applied again",
                                        {"idempotency_key": key, "original_outcome": dict(original)})])
             return {**original, "replayed": True}
-        # 4. authorisation and approval
-        d = self._decide(st, key)
-        if not d.may_execute_automatically:
-            blocking = _blocking(d)
-            self._append(st, [NewEvent("action_refused", actor, role,
-                                       "; ".join(b["reason"] for b in blocking),
-                                       {"idempotency_key": key, "action": step["action"], "target": step["target"],
-                                        "permanent": d.verdict == REFUSE, "blocking": blocking})])
-            if d.verdict == REFUSE:
-                raise ActionRefused(f"{step['action']} on {step['target']} is refused",
-                                    detail="; ".join(r.reason for r in d.refused), state=st.status)
-            human = [r for r in d.needs_approval if r.guard in ("human-recency", "emergency")]
-            if human:
-                raise RecentHumanChange(
-                    f"{step['target']} was changed by a human too recently for an automatic action",
-                    detail="; ".join(r.reason for r in human) + f"; approval is also missing. The incident stays "
-                           f"{st.status}; ask one of {', '.join(self.settings.human_roles)} to review",
-                    state=st.status)
-            raise ApprovalRequired(f"{step['action']} on {step['target']} needs approval",
-                                   detail="; ".join(r.reason for r in d.needs_approval)
-                                          + f"; approver roles: {', '.join(self.settings.human_roles)}",
-                                   state=st.status)
-        # 5. state preconditions (an autonomy change by a human may let a held action run: recorded)
-        lead: list[NewEvent] = []
-        if st.status == AWAITING_APPROVAL and key not in st.approvals:
-            lead.append(NewEvent("status_changed", actor, role,
-                                 f"{step['action']} no longer needs approval under the current autonomy "
-                                 f"levels; running within guardrails", {"idempotency_key": key}, EXECUTING))
-        elif st.status != EXECUTING:
-            raise InvalidTransition(f"{incident_id} is {st.status}, not {EXECUTING}",
-                                    detail="an action runs only after its plan step was approved or allowed",
-                                    state=st.status)
+        d, lead = self._admit(st, step, key, actor, role)
         bundle, an = self._scenario(st.scenario)
         action = d.action
         world = self.remediation(bundle, self._applied(st))
@@ -578,10 +589,71 @@ class IncidentService:
                          f"{action.action} {action.target} {action.field or ''}: {res.before} -> {res.after}",
                          outcome),
                 NewEvent("status_changed", actor, role, "waiting to observe the indicator recover", {}, VERIFYING),
-            ], idempotency=(key, outcome))
+            ], idempotency=(scoped_key(st.incident_id, key), outcome))
         except DuplicateKey:  # a concurrent request applied it first: answer as a replay
             return self.execute(incident_id, key, actor, role)
         return outcome
+
+    def _admit(self, st: IncidentState, step: dict, key: str, actor: str, role: str):
+        """Steps 4 and 5 of execution: the safety chain and the state precondition. Raises on refusal."""
+        # 4. authorisation and approval
+        d = self._decide(st, key)
+        if not d.may_execute_automatically:
+            blocking = _blocking(d)
+            self._append(st, [NewEvent("action_refused", actor, role,
+                                       "; ".join(b["reason"] for b in blocking),
+                                       {"idempotency_key": key, "action": step["action"], "target": step["target"],
+                                        "permanent": d.verdict == REFUSE, "blocking": blocking})])
+            if d.verdict == REFUSE:
+                raise ActionRefused(f"{step['action']} on {step['target']} is refused",
+                                    detail="; ".join(r.reason for r in d.refused), state=st.status)
+            human = [r for r in d.needs_approval if r.guard in ("human-recency", "emergency")]
+            if human:
+                raise RecentHumanChange(
+                    f"{step['target']} was changed by a human too recently for an automatic action",
+                    detail="; ".join(r.reason for r in human) + f"; approval is also missing. The incident stays "
+                           f"{st.status}; ask one of {', '.join(self.settings.human_roles)} to review",
+                    state=st.status)
+            raise ApprovalRequired(f"{step['action']} on {step['target']} needs approval",
+                                   detail="; ".join(r.reason for r in d.needs_approval)
+                                          + f"; approver roles: {', '.join(self.settings.human_roles)}",
+                                   state=st.status)
+        # 5. state preconditions (an autonomy change by a human may let a held action run: recorded)
+        lead: list[NewEvent] = []
+        if st.status == AWAITING_APPROVAL and key not in st.approvals:
+            lead.append(NewEvent("status_changed", actor, role,
+                                 f"{step['action']} no longer needs approval under the current autonomy "
+                                 f"levels; running within guardrails", {"idempotency_key": key}, EXECUTING))
+        elif st.status != EXECUTING:
+            raise InvalidTransition(f"{st.incident_id} is {st.status}, not {EXECUTING}",
+                                    detail="an action runs only after its plan step was approved or allowed",
+                                    state=st.status)
+        return d, lead
+
+    def queue_execution(self, incident_id: str, key: str, actor: str, role: str = "platform") -> dict:
+        """Admit an action and queue it for the worker (statement 14A: never applied inside a request handler).
+
+        The admission (safety chain, approval, state) runs now, so a refusal is answered at once. The queued
+        event and the action.execute outbox message commit together; the worker then calls execute(), which
+        checks everything again and applies the side effect at most once per idempotency key."""
+        if not key or not isinstance(key, str):
+            raise InvalidInput("idempotency_key is required", detail="every execution carries an idempotency key")
+        if not actor or not isinstance(actor, str):
+            raise InvalidInput("actor is required", detail="name who is executing")
+        st = self._state(incident_id)
+        step = self._step_record(st, key)
+        if self.store.idempotent_outcome(scoped_key(incident_id, key)) is not None:
+            return self.execute(incident_id, key, actor, role)  # a replay: answered from the stored outcome
+        if any(e.event_type == "action_queued" and e.data.get("idempotency_key") == key for e in st.events):
+            return {"queued": True, "idempotency_key": key, "already_queued": True, "status": st.status}
+        d, lead = self._admit(st, step, key, actor, role)
+        msg = OutboxMessage("action.execute", {"incident_id": incident_id, "idempotency_key": key, "actor": actor,
+                                               "role": role}, f"exec:{scoped_key(incident_id, key)}")
+        self._append(st, lead + [NewEvent("action_queued", actor, role,
+                                          f"{step['action']} on {step['target']} queued for the worker",
+                                          {"idempotency_key": key, "action": step["action"],
+                                           "target": step["target"]})], outbox=(msg,))
+        return {"queued": True, "idempotency_key": key, "status": st.status}
 
     # ------------------------------------------------------------------ R6 verify, close, escalate
 
@@ -766,7 +838,7 @@ class IncidentService:
     # ------------------------------------------------------------------ reads (never touch the monitored service)
 
     def incident_ids(self) -> list[str]:
-        return [i for i in self.store.incident_ids() if i != CONTROL]
+        return [i for i in self.store.incident_ids() if i != CONTROL and not i.startswith(("SAGA-", "META-"))]
 
     def get(self, incident_id: str) -> dict:
         st = self._state(incident_id)

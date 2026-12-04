@@ -52,13 +52,39 @@ class NewEvent:
     to_status: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class OutboxMessage:
+    """Work or a notification caused by a state change, stored in the same transaction (Transactional Outbox).
+    dedupe_key makes enqueueing idempotent: one key is queued once."""
+
+    kind: str  # action.execute | saga.advance | notify
+    payload: Mapping[str, Any]
+    dedupe_key: str
+    available_at: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
+class OutboxRecord:
+    id: int
+    dedupe_key: str
+    stream_id: str
+    kind: str
+    payload: Mapping[str, Any]
+    created: datetime
+    available_at: datetime
+    attempts: int
+    lease_owner: Optional[str]
+    status: str  # pending | done | dead
+    result: Optional[Mapping[str, Any]] = None
+
+
 class AuditStore(Protocol):
     """Event store. append() is atomic: the events, their status check and an
     optional idempotency record commit together or not at all."""
 
     def append(self, incident_id: str, events: list[NewEvent], timestamp: datetime,
-               expected_status: Optional[str], idempotency: Optional[tuple[str, Mapping[str, Any]]] = None
-               ) -> list[HistoryEvent]: ...
+               expected_status: Optional[str], idempotency: Optional[tuple[str, Mapping[str, Any]]] = None,
+               outbox: tuple[OutboxMessage, ...] | list[OutboxMessage] = ()) -> list[HistoryEvent]: ...
 
     def load(self, incident_id: str) -> list[HistoryEvent]: ...
 
@@ -69,6 +95,43 @@ class AuditStore(Protocol):
     def next_incident_id(self) -> str: ...
 
     def healthy(self) -> bool: ...
+
+
+class Outbox(Protocol):
+    """The worker's side of the outbox: lease, complete, retry. It lives in the same store as the history."""
+
+    def claim(self, worker: str, now: datetime, lease_seconds: float, limit: int = 1,
+              kinds: Optional[tuple[str, ...]] = None) -> list[OutboxRecord]: ...
+
+    def complete(self, message_id: int, worker: str, result: Mapping[str, Any], now: datetime) -> bool: ...
+
+    def release(self, message_id: int, worker: str, error: str, now: datetime, retry_at: Optional[datetime],
+                dead: bool = False) -> None: ...
+
+    def enqueue(self, stream_id: str, messages: list[OutboxMessage], timestamp: datetime) -> None: ...
+
+    def outbox_stats(self, now: datetime) -> dict: ...
+
+    def beat(self, name: str, now: datetime, info: Mapping[str, Any]) -> None: ...
+
+    def heartbeats(self) -> dict[str, tuple[datetime, dict]]: ...
+
+
+@dataclass(frozen=True)
+class Notification:
+    """One message to people (on-call, approvers), built by the core from domain events (Observer)."""
+
+    stream_id: str
+    kind: str  # approval_needed | escalated | resolved | saga_waiting | alert_firing | alert_cleared ...
+    severity: str
+    summary: str
+    data: Mapping[str, Any]
+
+
+class Notifier(Protocol):
+    name: str
+
+    def send(self, notification: Notification) -> Mapping[str, Any]: ...
 
 
 @dataclass(frozen=True)

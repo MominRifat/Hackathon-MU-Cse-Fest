@@ -5,13 +5,20 @@ Environment (no secrets here; model keys stay in .env for the LLM adapter):
     CHABAGAN_CORRECTED  "1" to use fixtures/corrected (Section 17 reading)
     CHABAGAN_FIXTURES   a regenerated fixture directory (another --seed)
     CHABAGAN_KILL_SWITCH "1" drops every action to L0
+    CHABAGAN_INSTANCE   this API instance's name (R17: api-1, api-2)
+    CHABAGAN_WORKER     "embedded" (worker thread in this process) or "external" (python -m chabagan.worker)
+    CHABAGAN_OTLP_ENDPOINT, CHABAGAN_NOTIFY_WEBHOOK, CHABAGAN_GITOPS_DIR: see config/platform.yaml
 """
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import threading
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+
+import yaml
 
 from chabagan.adapters.clock import SystemClock
 from chabagan.adapters.config_yaml import load_raw, load_slis, load_slo
@@ -28,8 +35,21 @@ from chabagan.adapters.telemetry_source import TelemetrySource
 from chabagan.core.pipeline import AnalysisSettings
 from chabagan.core.slo import BurnTier
 from chabagan.core.slo72 import SliSpec
+from chabagan.adapters.git_pr import LocalGitPullRequests
+from chabagan.adapters.gitops_sim import SimulatedGitOpsController
+from chabagan.adapters.notifier import build_notifier
+from chabagan.adapters.otel_export import OtlpSpanExporter
+from chabagan.adapters.reasoning.guarded import BreakerReasoner
+from chabagan.core.errors import DomainError
+from chabagan.core.gitsaga import SagaService, SagaSettings
 from chabagan.core.incident import IncidentService
+from chabagan.core.learning import load_feedback
+from chabagan.core.notify import from_payload
+from chabagan.core.pipeline import run as run_pipeline
 from chabagan.core.ports import Clock
+from chabagan.core.resilience import CircuitBreaker
+from chabagan.core.selfobs import AlertBook, RequestStats, SpanRecorder, eval_worker
+from chabagan.core.worker import Permanent, Worker, WorkerSettings
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,20 +79,103 @@ class Platform:
     slis: tuple[SliSpec, ...] = ()
     ladder: tuple[BurnTier, ...] = ()
     analysis: AnalysisSettings = AnalysisSettings()
+    runtime: dict = field(default_factory=dict)
+    instance: str = "api-1"
+    tracer: Optional[SpanRecorder] = None
+    requests: Optional[RequestStats] = None
+    alerts: Optional[AlertBook] = None
+    sagas: Optional[SagaService] = None
+    git: Optional[LocalGitPullRequests] = None
+    notifier: Any = None
+    llm_breaker: Optional[CircuitBreaker] = None
+    exporter: Optional[OtlpSpanExporter] = None
+    _llm: Any = None
+    _worker_thread: Optional[threading.Thread] = None
+    _worker: Optional[Worker] = None
 
     def reasoner(self, name: Optional[str] = None):
         name = name or self.reasoner_name
         if name == "fault":
             return FaultReasoner()
-        if name == "llm":
-            return LLMReasoner(timeout=self.llm_timeout)
+        if name == "llm":  # behind a breaker that falls back to rules (labelled degraded)
+            if self._llm is None:
+                self._llm = BreakerReasoner(LLMReasoner(timeout=self.llm_timeout), RulesReasoner(), self.llm_breaker)
+            return self._llm
         if name == "rules":
             return RulesReasoner()
         raise ValueError(f"unknown reasoner {name!r}")
 
     def agent(self, reasoner: Optional[str] = None) -> Agent:
         budgets, allowlist, _, _ = load_agent_settings()
-        return Agent(self.service, self.reasoner(reasoner), self.clock, budgets, allowlist)
+        return Agent(self.service, self.reasoner(reasoner), self.clock, budgets, allowlist, tracer=self.tracer)
+
+    # ------------------------------------------------------------ Part II analysis with corrections and spans
+
+    def advanced(self, scenario: str, keep_changes: bool = False) -> dict:
+        ports = self.telemetry.load(scenario)
+        r = run_pipeline(ports, self.slis, self.ladder, self.analysis, self.tracer, keep_changes=keep_changes,
+                         corrections=tuple(load_feedback(self.store)) if self.runtime.get("learning", {}).get(
+                             "reuse_corrections", True) else ())
+        if keep_changes:
+            r["_context"], r["_decision_time"] = ports.context, ports.decision_time
+        return r
+
+    def _saga_analysis(self, scenario: str):
+        r = self.advanced(scenario, keep_changes=True)
+        return r, r.pop("_changes"), r.pop("_context"), r.pop("_decision_time")
+
+    # ------------------------------------------------------------ the worker (outbox consumer)
+
+    def handlers(self) -> dict:
+        def execute(m):
+            p = m.payload
+            try:
+                return self.service.execute(p["incident_id"], p["idempotency_key"], p["actor"], p["role"])
+            except DomainError as exc:  # refused after queueing (state moved, approval revoked): record, no retry
+                raise Permanent(exc.message, {"error": exc.code, "detail": exc.detail}) from exc
+
+        def saga(m):
+            return self.sagas.advance(m.payload["saga_id"])
+
+        def notify(m):
+            return dict(self.notifier.send(from_payload(dict(m.payload))))
+
+        return {"action.execute": execute, "saga.advance": saga, "notify": notify}
+
+    def make_worker(self, name: Optional[str] = None) -> Worker:
+        w = self.runtime.get("worker", {})
+        return Worker(self.store, self.clock, self.handlers(), name or f"{self.instance}-worker",
+                      WorkerSettings(lease_seconds=float(w.get("lease_seconds", 30)),
+                                     max_attempts=int(w.get("max_attempts", 5))), self.tracer)
+
+    def meta_tick(self) -> dict:
+        """Alert (2) and the dead-man's switch, evaluated from the shared store; approval timeouts expire."""
+        m = self.runtime.get("meta", {})
+        if self.sagas:
+            self.sagas.expire()
+        return eval_worker(self.alerts, self.store.heartbeats(), self.store.outbox_stats(self.clock.now()),
+                           self.clock.now(), float(m.get("worker_stall_seconds", 30)),
+                           float(m.get("queue_age_seconds", 60)))
+
+    def ensure_worker(self) -> None:
+        """Embedded mode only: one daemon worker thread in this process."""
+        if self.runtime.get("worker", {}).get("mode", "embedded") != "embedded":
+            return
+        if self._worker_thread and self._worker_thread.is_alive():
+            return
+        self._worker = self.make_worker()
+        poll = float(self.runtime.get("worker", {}).get("poll_seconds", 0.5))
+
+        def loop():
+            while True:
+                try:
+                    if not self._worker.run_once():
+                        time.sleep(poll)
+                except Exception:  # a store hiccup: back off, the lease protects the message
+                    time.sleep(poll * 4)
+
+        self._worker_thread = threading.Thread(target=loop, daemon=True, name="embedded-worker")
+        self._worker_thread.start()
 
 
 def _flag(name: str) -> bool:
@@ -90,14 +193,66 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
     scenarios = FixtureScenarioSource(corrected=corrected, base=base)
     policy = load_policy(kill_switch=True if _flag("CHABAGAN_KILL_SWITCH") else None)
     clock = clock or SystemClock()
+    rt = load_runtime()
+    settings = load_service_settings()
+    settings = settings.__class__(**{**settings.__dict__, "reuse_corrections": bool(
+        rt.get("learning", {}).get("reuse_corrections", True))})
     service = IncidentService(store, scenarios, SimulatedClusterFactory(slo), clock, slo, policy,
-                              RulesLogInterpreter(), load_service_settings())
+                              RulesLogInterpreter(), settings)
     _, _, adapter, timeout = load_agent_settings()
     telemetry = TelemetrySource(clock, base)
     slis, ladder = load_slis()
-    return Platform(service, scenarios, store, "corrected" if corrected else "part1", db, clock,
-                    os.environ.get("CHABAGAN_REASONER") or adapter, timeout, telemetry, slis, ladder,
-                    analysis_settings(telemetry.config))
+    instance = rt["instance"]
+    exporter = None
+    if rt.get("otlp", {}).get("endpoint"):
+        exporter = OtlpSpanExporter(rt["otlp"]["endpoint"], "cha-bagan-ops", instance,
+                                    CircuitBreaker("otlp-exporter", clock, 3, 30))
+    tracer = SpanRecorder("cha-bagan-ops", instance, exporter)
+    hb = rt.get("llm_breaker", {})
+    git_dir = Path(rt["gitops"]["dir"])
+    git = LocalGitPullRequests(_path(git_dir))
+    an = analysis_settings(telemetry.config)
+    plat = Platform(service, scenarios, store, "corrected" if corrected else "part1", db, clock,
+                    os.environ.get("CHABAGAN_REASONER") or adapter, timeout, telemetry, slis, ladder, an,
+                    runtime=rt, instance=instance, tracer=tracer, requests=RequestStats(clock),
+                    alerts=AlertBook(store, clock, stall_seconds=float(rt.get("meta", {}).get("worker_stall_seconds", 30)),
+                                     age_seconds=float(rt.get("meta", {}).get("queue_age_seconds", 60))), git=git,
+                    notifier=build_notifier(_path(rt.get("notify", {}).get("file") or "data/notifications.jsonl"),
+                                            rt.get("notify", {}).get("webhook"),
+                                            CircuitBreaker("notify-webhook", clock, 3, 30)),
+                    llm_breaker=CircuitBreaker("llm", clock, int(hb.get("failure_threshold", 2)),
+                                               float(hb.get("reset_seconds", 60))), exporter=exporter)
+    g = rt.get("gitops", {})
+    plat.sagas = SagaService(store, clock, plat._saga_analysis, git, SimulatedGitOpsController(),
+                             SagaSettings(hold_minutes=int(g.get("hold_minutes", 5)),
+                                          approval_timeout_minutes=float(g.get("approval_timeout_minutes", 30)),
+                                          human_roles=settings.human_roles), settings.agent_actor)
+    return plat
+
+
+def _path(p) -> Path:
+    p = Path(p)
+    return p if p.is_absolute() else ROOT / p
+
+
+def load_runtime(path: Path = ROOT / "config" / "platform.yaml") -> dict:
+    """config/platform.yaml with environment overrides (no secrets in the file)."""
+    rt = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}) or {}
+    rt.setdefault("worker", {})
+    rt.setdefault("gitops", {}).setdefault("dir", "data/gitops")
+    env = os.environ.get
+    rt["instance"] = env("CHABAGAN_INSTANCE") or rt.get("instance") or "api-1"
+    if env("CHABAGAN_WORKER"):
+        rt["worker"]["mode"] = env("CHABAGAN_WORKER")
+    if env("CHABAGAN_OTLP_ENDPOINT"):
+        rt.setdefault("otlp", {})["endpoint"] = env("CHABAGAN_OTLP_ENDPOINT")
+    if env("CHABAGAN_NOTIFY_WEBHOOK"):
+        rt.setdefault("notify", {})["webhook"] = env("CHABAGAN_NOTIFY_WEBHOOK")
+    if env("CHABAGAN_NOTIFY_FILE"):
+        rt.setdefault("notify", {})["file"] = env("CHABAGAN_NOTIFY_FILE")
+    if env("CHABAGAN_GITOPS_DIR"):
+        rt["gitops"]["dir"] = env("CHABAGAN_GITOPS_DIR")
+    return rt
 
 
 def analysis_settings(telemetry_config: dict) -> AnalysisSettings:

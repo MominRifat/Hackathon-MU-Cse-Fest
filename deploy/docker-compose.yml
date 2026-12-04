@@ -1,0 +1,29 @@
+# R17 deployment: two API instances + one worker + nginx, sharing one store (SQLite WAL on a shared volume).
+#   docker compose -f deploy/docker-compose.yml up -d --build      -> UI at http://localhost:8080
+#   docker compose -f deploy/docker-compose.yml kill api-1         -> nginx routes to api-2; the UI keeps working
+#   docker compose -f deploy/docker-compose.yml stop worker        -> API stays up; actions queue (alert 2 fires)
+#   docker compose -f deploy/docker-compose.yml start worker       -> queued work resumes, applied once
+# To send the platform's own spans to the Part II Collector: CHABAGAN_OTLP_ENDPOINT=http://host.docker.internal:4318
+x-platform: &platform
+  build: {context: .., dockerfile: deploy/Dockerfile}
+  volumes: ["platform-data:/data"]
+services:
+  api-1:
+    <<: *platform
+    environment: {CHABAGAN_INSTANCE: api-1, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}"}
+    healthcheck: {test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"], interval: 5s, timeout: 3s, retries: 2}
+  api-2:
+    <<: *platform
+    environment: {CHABAGAN_INSTANCE: api-2, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}"}
+    healthcheck: {test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"], interval: 5s, timeout: 3s, retries: 2}
+  worker:
+    <<: *platform
+    command: ["python", "-m", "chabagan.worker", "--name", "worker-1"]
+    environment: {CHABAGAN_INSTANCE: worker-1, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}"}
+  nginx:
+    image: nginx:1.28.0-alpine
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["8080:8080"]
+    depends_on: [api-1, api-2]
+volumes:
+  platform-data: {}

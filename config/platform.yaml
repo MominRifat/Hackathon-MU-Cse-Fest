@@ -1,0 +1,29 @@
+# CHA-BAGAN OPS AI - runtime of the platform itself (R11, R13, R14, R17). Placeholders only; no secrets.
+# Environment variables override: CHABAGAN_INSTANCE, CHABAGAN_WORKER (embedded | external),
+# CHABAGAN_OTLP_ENDPOINT, CHABAGAN_NOTIFY_WEBHOOK, CHABAGAN_GITOPS_DIR.
+instance: api-1
+worker:
+  mode: embedded            # embedded: a worker thread inside this API process (single-process dev)
+                            # external: python -m chabagan.worker runs separately (the R17 deployment)
+  poll_seconds: 0.5
+  lease_seconds: 30         # a worker that dies mid-message loses its lease after this long
+  max_attempts: 5
+  action_wait_seconds: 10   # how long POST /actions waits for the worker before answering 202 Accepted
+meta:
+  worker_stall_seconds: 30  # dead-man's switch: no worker heartbeat for this long = alert (2)
+  queue_age_seconds: 60     # oldest ready outbox message older than this = alert (2)
+  platform_principals: [cha-bagan-ops, chabagan-agent]   # whose writes alert (3) watches for reverts
+gitops:
+  dir: data/gitops          # local Git repositories, one per remediation saga
+  hold_minutes: 5           # R11 verification hold; Flux-style controllers add one interval
+  approval_timeout_minutes: 30
+notify:
+  file: data/notifications.jsonl
+  webhook: ""               # e.g. a Slack-compatible incoming webhook URL (keep real URLs in .env)
+otlp:
+  endpoint: ""              # e.g. http://127.0.0.1:4318 (the Collector in pset_final/stack)
+learning:
+  reuse_corrections: true
+llm_breaker:
+  failure_threshold: 2
+  reset_seconds: 60

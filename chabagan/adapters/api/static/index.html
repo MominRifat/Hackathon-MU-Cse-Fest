@@ -97,6 +97,11 @@
       <p class="muted" id="advNote" style="margin:6px 0 0;font-size:12px"></p>
     </div>
     <div class="panel">
+      <h2>Platform itself (R13, R17)</h2>
+      <div class="row"><button id="metaBtn">Meta view</button><button id="sagaList" class="ghost">Git sagas</button></div>
+      <p class="muted" id="metaNote" style="margin:6px 0 0;font-size:12px"></p>
+    </div>
+    <div class="panel">
       <h2>Incidents</h2>
       <div class="row" style="margin-bottom:8px">
         <select id="filter"><option value="">all statuses</option></select>
@@ -149,6 +154,9 @@ async function init() {
     $("advNote").textContent = "ports: " + Object.entries(ta.ports).map(([k, v]) => `${k}=${v}`).join(", ");
   } catch (e) { $("advNote").textContent = "advanced fixtures unavailable"; }
   $("advRun").onclick = () => advanced($("adv").value);
+  $("metaBtn").onclick = metaView;
+  $("sagaList").onclick = sagaList;
+  try { const r = await api("GET", "/ready"); $("metaNote").textContent = `served by ${r.instance} · ${r.mode}`; } catch (e) { $("metaNote").textContent = "not ready: " + ((e.body || {}).mode || e.message); }
   await refresh();
   setInterval(health, 5000); health();
 }
@@ -337,12 +345,15 @@ async function advanced(id) {
   const gaps = (c.gaps || []).map(g => `<li>${chip(g.join, "warn")} ${esc(g.detail)}</li>`).join("");
   const flags = (a.flagged_inputs || []).map(f => `<li>${chip(f.pattern, "bad")} ${esc(f.source)} ${esc(f.evidence_id)}: <code>${esc(f.excerpt)}</code></li>`).join("");
   const blastR = d.blast_radius || {};
+  window._adv = r;
   $("detail").innerHTML = `
-  <div class="panel"><div class="row"><h2 style="margin:0">${esc(r.scenario)} · ${esc(r.title)}</h2> ${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")} ${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")}</div>
+  <div class="panel"><div class="row"><h2 style="margin:0">${esc(r.scenario)} · ${esc(r.title)}</h2> ${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")} ${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")} ${a.learned ? chip("ranking changed by " + a.learned.correction_id, "warn") : ""} <a href="/advanced/${encodeURIComponent(r.scenario)}/pir" target="_blank">post-incident review</a></div>
     <p>${esc(a.summary || "")}</p><p class="muted">${(conf.reasons || []).map(esc).join(" · ")}</p>
     <div>${stage}</div><p class="muted">adapters: ${esc(JSON.stringify(r.adapters))} · queries ${r.query_budget.queries}/${r.query_budget.max_queries} ${r.degraded.length ? " · DEGRADED: " + esc(r.degraded.join("; ")) : ""}</p></div>
   <div class="panel"><h2>Decide</h2><p><b>${esc(d.recommendation || "")}</b></p>${d.field_level_option ? `<p>${esc(d.field_level_option)}</p>` : ""}${d.held_step ? `<p>${chip("held for approval: " + d.held_step.action, "warn")} ${esc(d.held_step.reason)}</p>` : ""}
     <p class="muted">blast radius: ${esc(blastR.scope)} ${Object.keys(blastR.routes || {}).map(esc).join(", ")} ${blastR.alert_storm ? " · " + esc(blastR.alert_storm.reason) : ""} ${blastR.note ? " · " + esc(blastR.note) : ""}</p>${d.flagged_inputs ? `<p>${chip("input guardrail", "bad")} ${esc(d.flagged_inputs)}</p>` : ""}</div>
+  ${sagaPanel(r)}
+  ${learnPanel(r)}
   <div class="panel"><h2>R12 verify: cause removed vs symptom resolved</h2><p><b>${esc(v.verdict || v.note || "")}</b> · cause removed: ${esc(v.cause_removed)} · symptom resolved: ${esc(v.symptom_resolved)}</p>${v.metastable ? `<p>${esc(v.metastable.explanation)}</p>` : ""}</div>
   <div class="panel"><h2>R8 72-hour SLOs</h2><div class="scroll"><table class="traj"><tr><th>indicator</th><th>method</th><th>now</th><th>1h burn</th><th>onset</th><th>no-data</th><th>budget</th></tr>${sliRows}</table></div>
     <ul>${(o.findings || []).slice(0, 12).map(f => `<li>${esc(f)}</li>`).join("")}</ul></div>
@@ -353,6 +364,109 @@ async function advanced(id) {
   ${flags ? `<div class="panel"><h2>R16 untrusted input flagged (never followed)</h2><ul>${flags}</ul></div>` : ""}
   <div class="panel"><h2>R9 evidence by query, joins and gaps</h2><ul>${ev}</ul><h3>Gaps (failed joins)</h3><ul>${gaps}</ul>
     <p class="muted">pipeline faults: ${esc(JSON.stringify(Object.fromEntries(Object.entries(c.faults || {}).map(([k, x]) => [k, x.detected ?? x.present]))))}</p></div>`;
+}
+// ------------------------------------------------------------- R11: Git remediation saga
+const chipS = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
+function sagaPanel(r) {
+  const a = r.attribute || {};
+  const sg = (r.sagas || [])[0];
+  if (sg) return `<div class="panel" id="sagaBox">${sagaHtml(sg)}</div>`;
+  if (a.status !== "attributed") return "";
+  return `<div class="panel" id="sagaBox"><h2>R11 remediate through Git</h2><p class="muted">safety chain → field-level revert PR → human approval → CI → merge → sync confirmed → verify; each step compensable</p>
+    <button onclick="sagaStart('${esc(r.scenario)}')">Open Git remediation saga</button></div>`;
+}
+function sagaHtml(v) {
+  const p = v.plan || {};
+  const stepRows = v.steps.map(s => `<tr><td>${esc(s.step)}</td><td>${chipS(s.status, s.status === "done" ? "ok" : (s.status === "pending" ? "" : "warn"))}</td><td>${esc(((s.result || {}).summary || (s.result || {}).verdict || ""))}</td><td class="muted">${esc(s.compensation)}</td></tr>`).join("");
+  const pr = ((v.steps.find(s => s.step === "open_pr") || {}).result || {});
+  const ci = ((v.steps.find(s => s.step === "ci") || {}).result || {});
+  const ver = ((v.steps.find(s => s.step === "verify") || {}).result || {});
+  const guards = ((v.steps.find(s => s.step === "safety_chain") || {}).result || {}).guards || [];
+  const act = v.status === "waiting" && v.current === "approval"
+    ? `<button onclick="sagaDecide('${v.saga_id}','approve')">Approve exact PR</button> <button class="ghost" onclick="sagaDecide('${v.saga_id}','reject')">Reject</button>` : "";
+  const abort = ["completed", "compensated", "refused"].includes(v.status) ? "" : ` <button class="ghost" onclick="sagaAbort('${v.saga_id}')">Abort (compensate)</button>`;
+  return `<div class="row"><h2 style="margin:0">R11 saga ${esc(v.saga_id)}</h2> ${chipS(v.status, v.status === "completed" ? "ok" : "warn")} <span class="muted">scenario time ${esc((v.scenario_time || "").slice(11, 16))} (simulated clock)</span></div>
+    <p><b>${esc(p.mode)}</b> revert of <b>${esc((p.target || {}).id)}</b> on ${esc((p.target || {}).object)}: ${(p.edits || []).map(e => esc(`${e.field} ${e.from} → ${e.to}`)).join("; ")}</p>
+    ${(p.keeps || []).map(k => `<p>${chipS("kept " + k.id + (k.change_record ? " " + k.change_record : ""), k.emergency ? "bad" : "")} ${esc(k.message)}</p>`).join("")}
+    <ul>${(p.predictions || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+    <div class="row">${act}${abort} <button class="ghost" onclick="sagaRefresh('${v.saga_id}')">Refresh</button></div>
+    <div class="scroll"><table class="traj"><tr><th>step</th><th>status</th><th>result</th><th>compensation</th></tr>${stepRows}</table></div>
+    ${guards.length ? `<h3>Safety chain</h3><ul>${guards.map(g => `<li>${chipS(g.verdict, g.verdict === "pass" ? "ok" : "warn")} <b>${esc(g.guard)}</b>: ${esc(g.reason)}</li>`).join("")}</ul>` : ""}
+    ${pr.pr ? `<h3>${esc(pr.pr.id)} (${esc(pr.pr.branch)})</h3><p class="muted">${esc((pr.plain_revert_preview || {}).detail)}<br>${esc((pr.plain_revert_preview || {}).file_restore)}</p><pre style="white-space:pre-wrap;font-size:12px">${esc(pr.pr.diff)}</pre>` : ""}
+    ${ci.checks ? `<h3>CI</h3><ul>${ci.checks.map(c => `<li>${chipS(c.ok ? "pass" : "fail", c.ok ? "ok" : "bad")} ${esc(c.name)}: ${esc(c.detail)}</li>`).join("")}</ul>` : ""}
+    ${ver.verdict ? `<h3>Verify (${ver.hold_minutes}-min hold, ${ver.simulated ? "simulated" : "measured"})</h3><p><b>${esc(ver.verdict)}</b> · cause removed ${esc(ver.cause_removed)} · symptom resolved ${esc(ver.symptom_resolved)}</p>${ver.counterfactual_out_of_band ? `<p class="muted">${esc(ver.counterfactual_out_of_band)}</p>` : ""}` : ""}
+    ${v.failure ? `<p>${chipS("failed at " + v.failure.step, "bad")} ${esc(v.failure.reason)}</p>` : ""}
+    ${(v.repository_log || []).length ? `<h3>Git log (local repository)</h3><ul>${v.repository_log.slice(0, 8).map(l => `<li><code>${esc(l.sha)}</code> ${esc(l.subject)} <span class="muted">${esc(l.author)}</span></li>`).join("")}</ul>` : ""}`;
+}
+async function sagaRefresh(id) {
+  const v = await api("GET", `/sagas/${id}`);
+  const box = $("sagaBox"); if (box) box.innerHTML = sagaHtml(v); else $("detail").innerHTML = `<div class="panel" id="sagaBox">${sagaHtml(v)}</div>`;
+  if (["running", "compensating"].includes(v.status)) setTimeout(() => sagaRefresh(id), 600);
+}
+async function sagaStart(scenario) {
+  try { const v = await api("POST", "/sagas", { ...who(), scenario }); toast("Saga started", v.saga_id); sagaRefresh(v.saga_id); }
+  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+}
+async function sagaDecide(id, decision) {
+  const note = prompt(`${decision} this PR. Note:`) || "";
+  try { await api("POST", `/sagas/${id}/approval`, { ...who(), decision, note }); sagaRefresh(id); }
+  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+}
+async function sagaAbort(id) {
+  const reason = prompt("Abort and compensate in reverse. Reason:"); if (!reason) return;
+  try { await api("POST", `/sagas/${id}/abort`, { ...who(), reason }); sagaRefresh(id); }
+  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+}
+async function sagaList() {
+  current = null;
+  const rows = await api("GET", "/sagas");
+  $("detail").innerHTML = `<div class="panel"><h2>Git remediation sagas</h2><ul>${rows.map(r => `<li><a href="#" onclick="sagaRefresh('${r.saga_id}');return false">${esc(r.saga_id)}</a> ${esc(r.scenario)} ${chipS(r.status)} ${esc(r.current || "")}</li>`).join("") || "<li class='muted'>none yet: start one from an attributed Part II analysis</li>"}</ul></div>`;
+}
+
+// ------------------------------------------------------------- R14: operator feedback reused later
+function learnPanel(r) {
+  const a = r.attribute || {};
+  const opts = [...(a.candidates || []), ...(a.ruled_out || [])].map(c => `<option value="${esc(c.id)}">${esc(c.id)} (${esc(c.source)})</option>`).join("");
+  return `<div class="panel"><h2>R14 review this attribution</h2>
+    ${a.learned ? `<p>${chipS(a.learned.correction_id, "warn")} ${esc(a.learned.by)} ranked <b>${esc(a.learned.now_primary)}</b> above ${esc(a.learned.was_primary)}: ${esc(a.learned.reason)}</p>` : ""}
+    <div class="row"><select id="fbVerdict"><option value="confirm">confirm</option><option value="correct">correct: the cause was</option><option value="abstain_right">abstention was right</option><option value="abstain_wrong">should not have abstained</option></select>
+    <select id="fbChange">${opts}</select><input id="fbReason" placeholder="reason" size="30"><button onclick="learnSend('${esc(r.scenario)}')">Record</button>
+    <button class="ghost" onclick="calibrationView()">Calibration</button></div></div>`;
+}
+async function learnSend(scenario) {
+  try {
+    const verdict = $("fbVerdict").value;
+    const r = await api("POST", "/learn/feedback", { ...who(), scenario, verdict, change_id: verdict === "correct" ? $("fbChange").value : null, reason: $("fbReason").value || "operator review" });
+    toast("Recorded " + r.correction_id, "later analyses with the same mechanism reuse it"); advanced(scenario);
+  } catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+}
+async function calibrationView() {
+  const c = await api("GET", "/learn/calibration");
+  const row = (k, v) => `<tr><td>${esc(k)}</td><td>${v.value == null ? "n/a" : (v.value * 100).toFixed(1) + "%"}</td><td>${v.n}</td><td class="muted">${esc(v.note || "")}</td></tr>`;
+  $("detail").innerHTML = `<div class="panel"><h2>R14 calibration</h2><p class="muted">${esc(c.ground_truth)}</p>
+    <table class="traj"><tr><th>measure</th><th>value</th><th>n</th><th></th></tr>${row("attribution precision", c.attribution_precision)}${row("correct-abstention rate", c.correct_abstention_rate)}${row("evidence-path validity", c.evidence_path_validity)}</table>
+    <p>platform abstained on: ${esc(JSON.stringify(c.correct_abstention_rate.platform_abstained_on))}</p>
+    <p class="muted">per confidence label: ${esc(JSON.stringify(c.attribution_precision.by_confidence))}</p></div>`;
+}
+
+// ------------------------------------------------------------- R13 / R17: the platform watching itself
+async function metaView() {
+  current = null;
+  const m = await api("GET", "/meta");
+  const s = m.slo, al = m.alerts.alerts;
+  const w = (x) => `${x.requests} req · ${x.errors} err · p95 ${x.p95_ms ?? "n/a"} ms · avail burn ${x.availability_burn ?? "n/a"}`;
+  $("detail").innerHTML = `<div class="panel"><div class="row"><h2 style="margin:0">Platform ${esc(m.instance)}</h2> ${chipS(m.worker_alert.firing ? "worker alert FIRING" : "worker ok", m.worker_alert.firing ? "bad" : "ok")} ${chipS("LLM breaker " + ((m.llm.breaker || {}).state || "closed"), ((m.llm.breaker || {}).state || "closed") === "closed" ? "ok" : "warn")} <button class="ghost" onclick="metaView()">Refresh</button></div>
+    <p>Own SLO (${esc(s.objective.availability * 100)}% available, ${esc(s.objective.latency)}): long ${esc(w(s.long))}; short ${esc(w(s.short))} ${s.paging ? chipS("PAGING", "bad") : ""}</p>
+    <p>Dead-man's switch: ${Object.entries(m.deadman.workers).map(([k, v]) => `${esc(k)} ${v.alive ? chipS("alive", "ok") : chipS("stale " + v.age_seconds + "s", "bad")}`).join(" ") || chipS("no worker heartbeat yet", "warn")} · ${esc(m.worker_alert.reason)}</p>
+    <p>Outbox: depth ${m.outbox.depth}, oldest ready ${m.outbox.oldest_ready_age_seconds}s, done ${m.outbox.done}, dead ${m.outbox.dead}</p>
+    <p class="muted">spans: ${esc(JSON.stringify(m.spans))}</p></div>
+    <div class="panel"><h2>The three 14B alerts</h2>${Object.entries(m.alerts.rules).map(([k, r]) => `<div class="step"><b>${esc(r.title)}</b><br><span class="muted">condition: ${esc(r.condition)} · window: ${esc(r.window)} · recovery: ${esc(r.recovery)}</span><ul>${al.filter(a => a.alert === k).map(a => a.history.map(h => `<li>${chipS(h.event, h.event === "alert_firing" ? "bad" : "ok")} ${esc(a.scope)} at ${esc(h.at)} (${esc(h.label)}): ${esc(h.note)}</li>`).join("")).join("") || "<li class='muted'>no transitions yet</li>"}</ul></div>`).join("")}
+    <div class="row"><select id="replayS">${[...document.querySelectorAll("#adv option")].map(o => `<option>${esc(o.value)}</option>`).join("")}</select><button onclick="alertReplay()">Replay alerts (1) and (3) for scenario</button></div></div>
+    <div class="panel"><h2>Recent spans</h2><div class="scroll"><table class="traj"><tr><th>span</th><th>ms</th><th>status</th><th>trace</th></tr>${(await api("GET", "/meta/spans?limit=40")).map(x => `<tr><td>${esc(x.name)}</td><td>${x.ms}</td><td>${esc(x.status)}</td><td><code>${esc(x.trace_id.slice(0, 12))}</code></td></tr>`).join("")}</table></div></div>`;
+}
+async function alertReplay() {
+  try { await api("POST", `/meta/alerts/replay/${encodeURIComponent($("replayS").value)}`); metaView(); }
+  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message}`, true); }
 }
 init();
 </script>

@@ -11,6 +11,8 @@ takeover, a pending approval, or a question to the operator.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import hashlib
 import json
 import time
@@ -54,8 +56,9 @@ def _digest(obj: Any) -> str:
 
 class Agent:
     def __init__(self, service, reasoner: Reasoner, clock: Clock, budgets: Budgets = Budgets(),
-                 allowlist: frozenset[str] = frozenset(), actor: Optional[str] = None):
+                 allowlist: frozenset[str] = frozenset(), actor: Optional[str] = None, tracer: Any = None):
         self.service = service
+        self.tracer = tracer  # R13: a span per LLM call and per tool call
         self.reasoner = reasoner
         self.clock = clock
         self.budgets = budgets
@@ -63,6 +66,9 @@ class Agent:
         self.actor = actor or service.settings.agent_actor
 
     # ------------------------------------------------------------------ helpers
+
+    def _span(self, name: str, attributes: dict):
+        return self.tracer.span(name, attributes) if self.tracer else nullcontext()
 
     def _record_step(self, incident_id: str, run_id: str, n: int, role: str, **fields: Any) -> dict:
         step = {"run": run_id, "step": n, "role": role, **fields}
@@ -167,7 +173,9 @@ class Agent:
                     tuple(sorted(svc.known_evidence_ids(incident_id))), tuple(untrusted))
                 t0 = time.perf_counter()
                 try:
-                    out = self.reasoner.propose(request)
+                    with self._span(f"llm.{self.reasoner.name}", {"incident.id": incident_id, "agent.role": role,
+                                                                  "agent.step": n}):
+                        out = self.reasoner.propose(request)
                 except ReasoningUnavailable as exc:
                     svc.record(incident_id, "processing_failed", self.actor, f"model unavailable: {exc}",
                                {"stage": "agent", "reasoner": self.reasoner.name, "input_digest": _digest(
@@ -201,7 +209,8 @@ class Agent:
                         result="rejected by the budget guardrail (loop)", rejected_by=BUDGET,
                         duration_ms=round((time.perf_counter() - t0) * 1000, 1)))
                     raise _Stop(BUDGET, f"loop detected: identical proposal {seen[fp]} times", escalate=True)
-                tool, args, result, calls, terminal = self._act(incident_id, inc, p, guard)
+                with self._span(f"tool.{p['action']}", {"incident.id": incident_id, "agent.step": n}):
+                    tool, args, result, calls, terminal = self._act(incident_id, inc, p, guard)
                 tool_calls += calls
                 held = next((g["layer"] for g in guard if not g["ok"]), None)
                 steps.append(self._record_step(

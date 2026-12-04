@@ -12,6 +12,7 @@ refuses the agent identity for human decisions.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -21,8 +22,10 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from chabagan.bootstrap import Platform, build
-from chabagan.core.errors import DomainError, InvalidInput, NotFound
-from chabagan.core.pipeline import run as run_pipeline
+from chabagan.core.errors import DomainError, NotFound
+from chabagan.core.incident import scoped_key
+from chabagan.core.learning import calibration, load_feedback, pir_advanced, pir_incident, record_feedback
+from chabagan.core.selfobs import deadman, eval_page_burn, eval_self_heal
 from chabagan.core.slo72 import evaluate_all, openslo, prometheus_rules
 
 STATIC = Path(__file__).parent / "static"
@@ -117,6 +120,26 @@ class PortSwap(BaseModel):
     adapter: str = Field(min_length=1)
 
 
+class SagaStart(Actor):
+    scenario: str = Field(min_length=1)
+
+
+class SagaDecision(Actor):
+    decision: Literal["approve", "reject"] = "approve"
+    note: str = ""
+
+
+class SagaAbort(Actor):
+    reason: str = Field(min_length=1)
+
+
+class Feedback(Actor):
+    scenario: str = Field(min_length=1)
+    verdict: Literal["confirm", "correct", "abstain_right", "abstain_wrong"]
+    change_id: Optional[str] = None
+    reason: str = Field(min_length=1)
+
+
 class PlanEdit(Actor):
     idempotency_key: str = Field(min_length=1)
     to_value: str = Field(min_length=1)
@@ -146,16 +169,66 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
             "error": "INVALID_INPUT", "message": f"{where or 'request'}: {first.get('msg', 'invalid')}",
             "detail": f"correct the field '{where}' and resend"})
 
-    # ------------------------------------------------------------- platform's own status
+    # ------------------------------------------------------------- R13: every request measured and traced
+
+    @app.middleware("http")
+    async def observe_requests(request: Request, call_next):
+        p = plat()
+        route = request.url.path
+        t0 = time.perf_counter()
+        status = 500
+        try:
+            with p.tracer.span(f"http.{request.method} {route}", {"http.method": request.method,
+                                                                 "url.path": route, "instance": p.instance,
+                                                                 "x_request_id": request.headers.get(
+                                                                     "x-request-id", "")}) as span:
+                response = await call_next(request)
+                status = response.status_code
+                span.attributes["http.status_code"] = status
+        finally:
+            if not route.startswith(("/metrics", "/meta/spans")):
+                p.requests.record(_route_key(request), status, (time.perf_counter() - t0) * 1000)
+        response.headers["X-Served-By"] = p.instance
+        return response
+
+    # ------------------------------------------------------------- platform's own status (R17)
 
     @app.get("/health")
     def health():
+        """Liveness plus a summary. 503 only when the store itself is unreachable."""
         p = plat()
         ok = p.store.healthy()
-        body = {"platform": "up" if ok else "degraded", "store": "ok" if ok else "unreachable",
-                "reading": p.reading, "db": p.db_path, "incidents": len(p.store.incident_ids()) if ok else None,
+        body = {"platform": "up" if ok else "degraded", "instance": p.instance, "store": "ok" if ok else "unreachable",
+                "reading": p.reading, "db": p.db_path, "incidents": len(p.service.incident_ids()) if ok else None,
                 "note": "the platform's status and history come from its own store, not from the monitored service"}
         return JSONResponse(status_code=200 if ok else 503, content=body)
+
+    @app.get("/ready")
+    def ready():
+        """Readiness from dependency state. Not ready (503) only when this instance cannot write its store
+        and audit trail (fail-closed: no action may run then). Everything else degrades, and is labelled."""
+        p = plat()
+        deps: dict[str, Any] = {"store": "ok" if p.store.healthy() else "unreachable"}
+        now = p.clock.now()
+        if deps["store"] == "ok":
+            m = p.runtime.get("meta", {})
+            dm = deadman(p.store.heartbeats(), now, float(m.get("worker_stall_seconds", 30)))
+            deps["worker"] = "ok" if dm["any_alive"] else (
+                "embedded (starts on first queued action)" if p.runtime.get("worker", {}).get("mode") == "embedded"
+                else "stalled: queued work waits; the API stays up")
+            deps["outbox"] = p.store.outbox_stats(now)
+        tel = p.telemetry.status()
+        deps["telemetry"] = {k: v["state"] for k, v in tel.get("breakers", {}).items()}
+        deps["llm"] = p.llm_breaker.state
+        deps["git"] = p.git.status().get("git") or "unavailable"
+        degraded = [k for k, v in deps["telemetry"].items() if v != "closed"]
+        degraded += ["llm (rules fallback)"] if deps["llm"] != "closed" else []
+        degraded += ["worker"] if str(deps.get("worker", "")).startswith("stalled") else []
+        is_ready = deps["store"] == "ok"
+        body = {"ready": is_ready, "instance": p.instance, "dependencies": deps,
+                "mode": "read-only (store unreachable: actions refused)" if not is_ready else (
+                    "degraded: " + ", ".join(degraded) if degraded else "normal")}
+        return JSONResponse(status_code=200 if is_ready else 503, content=body)
 
     @app.get("/")
     def ui():
@@ -258,8 +331,29 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
 
     @app.post("/incidents/{incident_id}/actions")
     def actions(incident_id: str, body: ActionRequest):
-        out = plat().service.execute(incident_id, body.idempotency_key, body.actor, body.role, body.dry_run)
-        return out  # 200 for both the first application and a replay (with "replayed": true)
+        """Admit and queue (Transactional Outbox); the worker applies it. Waits briefly for the outcome:
+        200 with the outcome (or a replay), 202 when the worker has not finished yet."""
+        p = plat()
+        if body.dry_run:
+            return p.service.execute(incident_id, body.idempotency_key, body.actor, body.role, True)
+        out = p.service.queue_execution(incident_id, body.idempotency_key, body.actor, body.role)
+        if not out.get("queued"):
+            return out  # a replay, answered from the stored outcome
+        p.ensure_worker()
+        deadline = time.monotonic() + float(p.runtime.get("worker", {}).get("action_wait_seconds", 10))
+        key = f"exec:{scoped_key(incident_id, body.idempotency_key)}"
+        while time.monotonic() < deadline:
+            rec = p.store.outbox_by_key(key)
+            if rec and rec.status in ("done", "dead"):
+                res = dict(rec.result or {})
+                if res.get("refused") or rec.status == "dead":
+                    return JSONResponse(status_code=409, content={
+                        "error": res.get("error", "ACTION_NOT_APPLIED"), "message": res.get("refused") or
+                        res.get("error", "the worker could not apply the action"), "detail": res.get("detail", ""),
+                        "state": p.service.get(incident_id)["status"]})
+                return res
+            time.sleep(0.05)
+        return JSONResponse(status_code=202, content=out | {"note": "queued for the worker; poll the incident"})
 
     @app.post("/incidents/{incident_id}/verification")
     def verification(incident_id: str, body: VerificationRequest = VerificationRequest()):
@@ -335,11 +429,148 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
 
     @app.get("/advanced/{scenario_id}/analysis")
     def advanced_analysis(scenario_id: str):
-        """Collect -> Observe -> Correlate -> Attribute -> Decide -> Verify over the configured query ports."""
+        """Collect -> Observe -> Correlate -> Attribute -> Decide -> Verify over the configured query ports,
+        with earlier operator corrections applied (R14) and a span per stage (R13)."""
         p = plat()
-        out = run_pipeline(p.telemetry.load(scenario_id), p.slis, p.ladder, p.analysis)
+        out = p.advanced(scenario_id)
         out["adapters"] = p.telemetry.ports
+        out["sagas"] = [s for s in (p.sagas.view(i) for i in p.sagas.ids()) if s["scenario"] == scenario_id]
         return out
+
+    @app.get("/advanced/{scenario_id}/pir", response_class=PlainTextResponse)
+    def advanced_pir(scenario_id: str):
+        p = plat()
+        a = p.advanced(scenario_id)
+        sagas = [s for s in (p.sagas.view(i) for i in p.sagas.ids()) if s["scenario"] == scenario_id]
+        alerts = [x for x in p.alerts.view()["alerts"] if x["scope"].startswith(scenario_id + ":")]
+        return PlainTextResponse(pir_advanced(a, sagas[-1] if sagas else None, alerts), media_type="text/markdown")
+
+    # ------------------------------------------------------------- R11: Git remediation saga
+
+    @app.get("/sagas")
+    def sagas():
+        p = plat()
+        return [{k: v[k] for k in ("saga_id", "scenario", "status", "current", "scenario_time")}
+                for v in (p.sagas.view(i) for i in p.sagas.ids())]
+
+    @app.post("/sagas", status_code=201)
+    def saga_start(body: SagaStart):
+        p = plat()
+        out = p.sagas.start(body.scenario, body.actor, body.role)
+        p.ensure_worker()
+        return out
+
+    @app.get("/sagas/{saga_id}")
+    def saga(saga_id: str):
+        p = plat()
+        v = p.sagas.view(saga_id)
+        v["repository_log"] = p.git.log(saga_id)
+        v["outbox"] = [m.__dict__ for m in p.store.outbox_messages(saga_id, 50)]
+        return v
+
+    @app.post("/sagas/{saga_id}/approval")
+    def saga_approval(saga_id: str, body: SagaDecision):
+        p = plat()
+        out = p.sagas.decide(saga_id, body.actor, body.role, body.decision == "approve", body.note)
+        p.ensure_worker()
+        return out
+
+    @app.post("/sagas/{saga_id}/abort")
+    def saga_abort(saga_id: str, body: SagaAbort):
+        p = plat()
+        out = p.sagas.abort(saga_id, body.actor, body.role, body.reason)
+        p.ensure_worker()
+        return out
+
+    # ------------------------------------------------------------- outbox, worker, R13 meta
+
+    @app.get("/outbox")
+    def outbox(limit: int = Query(50, ge=1, le=500)):
+        p = plat()
+        return {"stats": p.store.outbox_stats(p.clock.now()),
+                "messages": [m.__dict__ for m in p.store.outbox_messages(None, limit)]}
+
+    @app.get("/meta")
+    def meta():
+        p = plat()
+        tick = p.meta_tick()
+        return {"instance": p.instance, "slo": p.requests.slo(), "deadman": tick["deadman"],
+                "worker_alert": {k: tick[k] for k in ("firing", "reason")},
+                "outbox": p.store.outbox_stats(p.clock.now()), "spans": p.tracer.summary(),
+                "llm": p._llm.status() if p._llm else {"breaker": p.llm_breaker.record()},
+                "telemetry": p.telemetry.status(), "exporter": p.exporter.status() if p.exporter else None,
+                "alerts": p.alerts.view()}
+
+    @app.get("/meta/spans")
+    def meta_spans(limit: int = Query(100, ge=1, le=1000), prefix: str = ""):
+        return plat().tracer.recent(limit, prefix)
+
+    @app.post("/meta/alerts/replay/{scenario_id}")
+    def meta_alert_replay(scenario_id: str):
+        """Alerts (1) and (3) over a scenario's measured timeline; the R11 saga's verified hold clears them."""
+        p = plat()
+        r = p.advanced(scenario_id, keep_changes=True)
+        changes = r.pop("_changes")
+        sagas = [s for s in (p.sagas.view(i) for i in p.sagas.ids()) if s["scenario"] == scenario_id]
+        saga_v = sagas[-1] if sagas else None
+        principals = tuple(p.runtime.get("meta", {}).get("platform_principals", ["cha-bagan-ops"]))
+        return {"page_burn": eval_page_burn(p.alerts, scenario_id, r, saga_v),
+                "self_heal": eval_self_heal(p.alerts, scenario_id, changes, principals, saga_v),
+                "alerts": [x for x in p.alerts.view()["alerts"] if x["scope"].startswith(scenario_id + ":")]}
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def metrics():
+        """Prometheus exposition of the platform's own signals (scraped by the Collector's prometheus receiver)."""
+        p = plat()
+        now = p.clock.now()
+        st = p.store.outbox_stats(now)
+        lines = [f'chabagan_up{{instance="{p.instance}"}} 1',
+                 f'chabagan_outbox_depth{{instance="{p.instance}"}} {st["depth"]}',
+                 f'chabagan_outbox_oldest_ready_age_seconds{{instance="{p.instance}"}} {st["oldest_ready_age_seconds"]}',
+                 f'chabagan_outbox_dead_total{{instance="{p.instance}"}} {st["dead"]}']
+        for name, (ts, info) in p.store.heartbeats().items():
+            lines.append(f'chabagan_heartbeat_timestamp_seconds{{name="{name}"}} {ts.timestamp():.0f}')
+            lines.append(f'chabagan_worker_processed_total{{name="{name}"}} {info.get("processed", 0)}')
+        w = p.requests.window(5)
+        lines.append(f'chabagan_api_requests_5m{{instance="{p.instance}"}} {w["requests"]}')
+        lines.append(f'chabagan_api_errors_5m{{instance="{p.instance}"}} {w["errors"]}')
+        if w["p95_ms"] is not None:
+            lines.append(f'chabagan_api_latency_p95_ms_5m{{instance="{p.instance}"}} {w["p95_ms"]}')
+        lines.append(f'chabagan_llm_breaker_open{{instance="{p.instance}"}} {int(p.llm_breaker.state != "closed")}')
+        reverts = sum(1 for a in p.alerts.view()["alerts"] if a["alert"] == "self-heal-reverted-platform-action"
+                      for h in a["history"] if h["event"] == "alert_firing")
+        lines.append(f"chabagan_selfheal_reverts_total {reverts}")
+        return PlainTextResponse("\n".join(lines) + "\n")
+
+    # ------------------------------------------------------------- R14: learning
+
+    @app.post("/learn/feedback", status_code=201)
+    def learn_feedback(body: Feedback):
+        p = plat()
+        a = p.advanced(body.scenario)
+        return record_feedback(p.store, p.clock, body.scenario, a, body.actor, body.role, body.verdict,
+                               body.change_id, body.reason, p.service.settings.human_roles)
+
+    @app.get("/learn/feedback")
+    def learn_feedback_list():
+        return load_feedback(plat().store)
+
+    @app.get("/learn/calibration")
+    def learn_calibration(scenarios: str = Query("", description="comma-separated Part II scenarios to check")):
+        p = plat()
+        ids = [x for x in scenarios.split(",") if x] or [r["id"] for r in p.telemetry.list()]
+        analyses = {sid: p.advanced(sid) for sid in ids}
+        part1 = []
+        for iid in p.service.incident_ids():
+            for h in p.service.history(iid):
+                if h["type"] in ("attribution_confirmed", "attribution_corrected"):
+                    part1.append({"incident": iid, "outcome": "confirmed" if h["type"] == "attribution_confirmed"
+                                  else "corrected"})
+        return calibration(load_feedback(p.store), analyses, part1)
+
+    @app.get("/incidents/{incident_id}/pir", response_class=PlainTextResponse)
+    def incident_pir(incident_id: str):
+        return PlainTextResponse(pir_incident(plat().service.get(incident_id)), media_type="text/markdown")
 
     @app.get("/advanced/{scenario_id}/slo")
     def advanced_slo(scenario_id: str):
@@ -387,6 +618,11 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
         return hits
 
     return app
+
+
+def _route_key(request: Request) -> str:
+    r = request.scope.get("route")
+    return f"{request.method} {getattr(r, 'path', request.url.path)}"
 
 
 def _obs(o) -> dict[str, Any]:
