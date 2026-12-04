@@ -39,7 +39,8 @@ def main() -> int:
     s, by, plan = call("POST", f"/incidents/{iid}/plans", {})
     key = plan["plan"]["steps"][0]["idempotency_key"]
     print("plan", s, by, key)
-    print("approve", call("POST", f"/incidents/{iid}/approvals", {**IC, "idempotency_key": key})[:2])
+    approve = {**IC, "idempotency_key": key, "decision": "approve"}
+    print("approve", call("POST", f"/incidents/{iid}/approvals", approve)[:2])
 
     print("--- kill api-1 mid-incident")
     compose("kill", "api-1")

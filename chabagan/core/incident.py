@@ -29,10 +29,12 @@ from chabagan.core.analysis import (
 from chabagan.core.attribution import ATTRIBUTED, KIND_CONFIG, KIND_UPSTREAM, KIND_WORKLOAD, Attribution
 from chabagan.core.errors import (
     ActionRefused,
+    ApprovalExpired,
     ApprovalRequired,
     DomainError,
     DuplicateKey,
     Forbidden,
+    IdempotencyConflict,
     InvalidInput,
     InvalidTransition,
     NotFound,
@@ -655,6 +657,16 @@ class IncidentService:
             raise InvalidTransition(f"{incident_id} is {st.status}, not {AWAITING_APPROVAL}",
                                     detail="there is no pending approval to decide", state=st.status)
         bundle, an = self._scenario(st.scenario)
+        # The window is checked here, at the decision, not only by the periodic sweep: a late answer is refused.
+        req = next((e for e in reversed(st.events) if e.event_type == "approval_requested"), None)
+        if req is not None and self.clock.now() >= datetime.fromisoformat(req.data["expires_at"]):
+            self._append(st, [self._escalation(st, self.settings.agent_actor, "platform", an,
+                                               self._attribution(st, bundle, an),
+                                               f"approval for {req.data['idempotency_key']} timed out")])
+            raise ApprovalExpired(
+                f"the approval window for {key} closed at {req.data['expires_at']}",
+                detail=f"{actor}'s decision arrived late and was not applied; the incident was escalated. "
+                       f"Make a new plan to ask again", state=st.status)
         if decision == "reject":
             self._append(st, [NewEvent("action_rejected", actor, role, note or "rejected by approver",
                                        {"idempotency_key": key}, NEEDS_REVIEW)])
@@ -675,6 +687,25 @@ class IncidentService:
                                    {"idempotency_key": key, "approver": actor, "role": role,
                                     "acknowledged": overridden}, EXECUTING)])
         return {"status": st.status, "acknowledged": overridden}
+
+    def check_request(self, incident_id: str, key: str, actor: str, action: Optional[str] = None,
+                      target: Optional[str] = None, plan_id: Optional[str] = None) -> None:
+        """An idempotency key is bound to one plan step. A request that reuses the key but names another action,
+        target or plan, or replays an applied action as someone else, is a conflict, not a replay."""
+        st = self._state(incident_id)
+        step = self._step_record(st, key)
+        bound = {"action": step["action"], "target": step["target"], "plan_id": st.plan.get("plan_id")}
+        sent = {"action": action, "target": target, "plan_id": plan_id}
+        differs = [f"{k} '{sent[k]}' (bound to '{bound[k]}')" for k in sent
+                   if sent[k] is not None and str(sent[k]) != str(bound[k])]
+        original = self.store.idempotent_outcome(scoped_key(incident_id, key))
+        if original is not None and original.get("actor") not in (None, actor):
+            differs.append(f"actor '{actor}' (applied by '{original['actor']}')")
+        if differs:
+            raise IdempotencyConflict(
+                f"idempotency key {key} is already bound to a different request: " + "; ".join(differs),
+                detail="nothing was applied; resend the original request to get its outcome, or use the key of "
+                       "the step you mean", state=st.status)
 
     def expire_approvals(self) -> list[str]:
         """Approval timeout: never auto-approve; escalate (agent.yaml approvals.on_timeout)."""
@@ -751,7 +782,19 @@ class IncidentService:
 
     def _admit(self, st: IncidentState, step: dict, key: str, actor: str, role: str):
         """Steps 4 and 5 of execution: the safety chain and the state precondition. Raises on refusal."""
-        # 4. authorisation and approval
+        # 4. authorisation and approval. An approval is good for the approval window, not for ever.
+        given = next((e for e in reversed(st.events) if e.event_type == "action_approved"
+                      and e.data.get("idempotency_key") == key), None)
+        window = timedelta(minutes=self.settings.approval_timeout_minutes)
+        if given is not None and st.status == EXECUTING and self.clock.now() >= given.timestamp + window:
+            bundle, an = self._scenario(st.scenario)
+            self._append(st, [self._escalation(st, self.settings.agent_actor, "platform", an,
+                                               self._attribution(st, bundle, an),
+                                               f"the approval for {key} expired before the action ran")])
+            raise ApprovalExpired(
+                f"the approval for {key} was given at {_iso(given.timestamp)} and is no longer valid",
+                detail=f"an approval is valid for {self.settings.approval_timeout_minutes:g} minutes; nothing was "
+                       f"applied and the incident was escalated", state=st.status)
         d = self._decide(st, key)
         if not d.may_execute_automatically:
             blocking = _blocking(d)

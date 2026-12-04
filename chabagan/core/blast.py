@@ -124,13 +124,15 @@ def _severity(indicator: IndicatorResult, ladder: LadderResult, attribution: Att
         return SEV1, (
             f"user-visible burn {tier.short.burn:.1f}x over {tier.short.label} and {tier.long.burn:.1f}x over "
             f"{tier.long.label} [{tier.long.basis}] meet the tier {tier.tier} page threshold of {tier.factor:g}x")
+    # With every request excluded there is no user-visible traffic, so the burn rate is undefined, not zero.
+    burn = ladder.single_window.burn
+    below = (f"user-visible burn {burn:.2f}x is below every page threshold" if burn is not None
+             else "no user-visible request remains in the window, so no burn rate can be measured")
     if attribution.kind == KIND_WORKLOAD and attribution.workload:
-        return SEV2, (f"degradation confined to one replica, {attribution.workload}; "
-                      f"user-visible burn {ladder.single_window.burn:.2f}x is below every page threshold")
+        return SEV2, f"degradation confined to one replica, {attribution.workload}; {below}"
     if excluded:
         rule, count = max(excluded.items(), key=lambda kv: kv[1])
-        return SEV2, (f"{count} failures confined to the subset removed by '{rule}'; user-visible burn "
-                      f"{ladder.single_window.burn:.2f}x is below every page threshold")
+        return SEV2, f"{count} failures confined to the subset removed by '{rule}'; {below}"
     if attribution.status == DECLINED and attribution.kind == KIND_UNKNOWN:
         return UNATTRIBUTED, "an anomaly was detected but the evidence does not support a specific cause"
     return SEV3, (f"anomaly with no page-level user impact (burn {ladder.single_window.burn:.2f}x)"

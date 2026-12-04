@@ -56,6 +56,18 @@ class ActionRefused(DomainError):
     code, http_status = "ACTION_REFUSED", 409
 
 
+class ApprovalExpired(DomainError):
+    """The approval window closed before the decision, or before the approved action ran. Never auto-approved."""
+
+    code, http_status = "APPROVAL_EXPIRED", 409
+
+
+class IdempotencyConflict(DomainError):
+    """An idempotency key was sent again with a request that differs from the one it is bound to."""
+
+    code, http_status = "IDEMPOTENCY_CONFLICT", 409
+
+
 class VerificationRequired(DomainError):
     code, http_status = "VERIFICATION_REQUIRED", 409
 

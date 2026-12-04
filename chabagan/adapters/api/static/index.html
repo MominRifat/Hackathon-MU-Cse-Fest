@@ -640,7 +640,7 @@ setTheme(localStorage.getItem("chabagan_theme") || (matchMedia("(prefers-color-s
 function updateRoleBadge() {
   const limited = $("role").value === "platform", locked = S.identity && S.identity.required && !S.identity.authenticated;
   $("roleCap").className = "cap" + (limited || locked ? " limited" : "");
-  $("roleCap").innerHTML = `<span class="dot"></span>${locked ? "Read only until a valid token is entered" : limited ? "Can read and propose, not approve" : "Can approve and close"}`;
+  $("roleCap").innerHTML = `<span class="dot"></span>${locked ? "Enter a valid operator token to continue" : limited ? "Can read and propose, not approve" : "Can approve and close"}`;
 }
 /* Identity. In demo mode the two fields above are free text. When the instance requires operator tokens,
    the actor and role come from the token: the fields are filled from it and cannot be edited. */
@@ -658,6 +658,8 @@ async function loadIdentity() {
 async function setToken(value) {
   if (value) sessionStorage.setItem("chabagan_token", value); else sessionStorage.removeItem("chabagan_token");
   await loadIdentity();
+  /* Reads need the token too, so everything on the page is fetched again once it is accepted. */
+  if (value && S.identity.authenticated) { location.reload(); return; }
   if (value) toast(S.identity.authenticated ? "Signed in" : "Token not recognised", S.identity.authenticated ? `${S.identity.actor}, ${S.identity.role}` : "Check the token and try again.", !S.identity.authenticated);
 }
 

@@ -47,7 +47,8 @@ def test_full_workflow_over_http(tmp_path):
         "actor": "auto-agent", "idempotency_key": key}), 409, "RECENT_HUMAN_CHANGE")
     assert body["state"] == "AWAITING_APPROVAL" and "farhana" in body["detail"]
 
-    assert c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": key}).status_code == 200
+    approve = {**IC, "idempotency_key": key, "decision": "approve"}
+    assert c.post(f"/incidents/{iid}/approvals", json=approve).status_code == 200
     first = c.post(f"/incidents/{iid}/actions", json={**IC, "idempotency_key": key})
     again = c.post(f"/incidents/{iid}/actions", json={**IC, "idempotency_key": key})
     assert first.status_code == again.status_code == 200 and again.json()["replayed"] is True

@@ -51,9 +51,16 @@ python -m chabagan.cli B --corrected
 
 Optional settings are listed in [.env.example](.env.example). `.env` is never committed.
 
+**A recorded store.** `db-snapshot/platform.db` is a copy of the store from our own runs (incidents, decisions,
+idempotency records, outbox), taken on 2026-12-05. The platform does not read it by default: a fresh clone
+starts with an empty `data/platform.db`. To open the recorded incidents, start with
+`CHABAGAN_DB=db-snapshot/platform.db`, or copy the file to `data/platform.db` before the first start.
+
 **Identity.** With nothing configured the console and API are in demo mode: the actor and role are whatever
-the caller states, and are not verified. To bind roles to credentials, set `CHABAGAN_OPERATOR_TOKENS`
-(format in `.env.example`). Every state-changing request then needs `Authorization: Bearer <token>`, the
+the caller states, and are not verified (the statement asks for role switching, not identity management).
+`CHABAGAN_DEMO_LOCAL_ONLY=1` narrows demo mode to callers on the same machine. To bind roles to credentials, set
+`CHABAGAN_OPERATOR_TOKENS`
+(format in `.env.example`). Every request then needs `Authorization: Bearer <token>`, reads included; the
 role comes from the token, and a body that claims a different actor or role is refused with 403. The
 console shows a token field in that mode.
 
@@ -62,7 +69,7 @@ console shows a token field in that mode.
 ```bash
 pip install -r requirements-dev.txt
 python -m ruff check .
-python -m pytest -q            # 207 tests, about 5 minutes
+python -m pytest -q            # about 5 minutes
 ```
 
 The same two commands run in CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
@@ -129,12 +136,15 @@ flowchart LR
 | `scripts` | Demonstrations and benchmarks listed above |
 | `tests` | Unit, contract, architecture, concurrency and API tests |
 | `docs/EVIDENCE.md` | Rules of evidence |
+| `db-snapshot` | A copy of the store from our own runs (see Run it) |
 | `pset_final` | The organisers' statement and fixtures, unmodified |
 
 ## Limits
 
 - The monitored cluster is modelled, as stated above.
-- Roles are not verified in the default demo mode. Operator tokens (above) close that, but they are shared
-  secrets from the environment, not single sign-on; reads stay open in both modes.
+- Roles are not verified in the default demo mode: any caller can state any role. Operator tokens (above) close
+  that, but they are shared secrets from the environment, not single sign-on.
+- An approval request with no `decision` field is an approval (the caller, role and action key are still
+  required and checked). A null, empty or unknown decision, and `acknowledged: false`, are refused.
 - The CI workflow is in the repository; its run on GitHub has not been checked from this machine.
 - `scripts/r17_demo.py` was rewritten during lint cleanup and has not been re-run since.

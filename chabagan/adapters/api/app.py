@@ -23,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from chabagan.adapters.api.auth import OperatorAuth, operators_from_env
+from chabagan.adapters.api.auth import OperatorAuth, local_only_from_env, operators_from_env
 from chabagan.adapters.custom_source import FAILURES, MAX_REQUESTS
 from chabagan.adapters.custom_source import template as custom_template
 from chabagan.adapters.policy_yaml import load_agent_settings
@@ -113,7 +113,9 @@ class PlanRequest(BaseModel):
 
 class ApprovalDecision(Actor):
     idempotency_key: str = Field(min_length=1)
+    # A named human posting the key of one action is the approval; null, empty or any other value is refused.
     decision: Literal["approve", "reject", "escalate"] = "approve"
+    acknowledged: Optional[bool] = None  # when sent with an approval it must be true
     note: str = ""
 
 
@@ -122,7 +124,7 @@ class ActionRequest(BaseModel):
     actor: str = Field(min_length=1)
     role: str = "platform"
     dry_run: bool = False
-    # accepted for compatibility with the worked examples; the plan step is found by its key
+    # optional; the plan step is found by its key, and a value here that differs from that step is a conflict
     plan_id: Optional[str] = None
     action_id: Optional[str] = None
     action: Optional[str] = None
@@ -206,8 +208,10 @@ class PlanEdit(Actor):
 
 
 def create_app(platform: Optional[Platform] = None,
-               operators: Optional[dict[str, tuple[str, str]]] = None) -> FastAPI:
-    """operators: {token: (actor, role)}. None reads CHABAGAN_OPERATOR_TOKENS; empty means demo mode."""
+               operators: Optional[dict[str, tuple[str, str]]] = None,
+               local_only: Optional[bool] = None) -> FastAPI:
+    """operators: {token: (actor, role)}. None reads CHABAGAN_OPERATOR_TOKENS; empty means demo mode.
+    local_only: demo mode answers only callers on this machine. None reads CHABAGAN_DEMO_LOCAL_ONLY (off)."""
     app = FastAPI(title="CHA-BAGAN OPS AI", version="0.4.0",
                   description="Observe -> attribute -> decide -> remediate -> verify, with a human at every "
                               "irreversible step.")
@@ -233,7 +237,8 @@ def create_app(platform: Optional[Platform] = None,
     # ------------------------------------------------------------- identity (optional; off in demo mode)
     # Added before the request observer, so it sits inside it: a refused request is still measured.
     known = operators_from_env() if operators is None else operators
-    app.add_middleware(OperatorAuth, operators=known)
+    local = local_only_from_env() if local_only is None else local_only
+    app.add_middleware(OperatorAuth, operators=known, local_only=local)
 
     @app.get("/identity")
     def identity(request: Request):
@@ -242,7 +247,8 @@ def create_app(platform: Optional[Platform] = None,
         return {"required": bool(known), "authenticated": ident is not None,
                 "actor": ident[0] if ident else None, "role": ident[1] if ident else None,
                 "note": "role comes from the token" if known else
-                        "demo mode: actor and role are stated by the caller and are not verified"}
+                        "demo mode: actor and role are stated by the caller and are not verified" + (
+                            "; accepted only from this machine" if local else "")}
 
     # ------------------------------------------------------------- R13: every request measured and traced
 
@@ -468,6 +474,9 @@ def create_app(platform: Optional[Platform] = None,
     @app.post("/incidents/{incident_id}/approvals")
     def approvals(incident_id: str, body: ApprovalDecision):
         svc = plat().service
+        if body.decision == "approve" and body.acknowledged is False:
+            raise InvalidInput("an approval cannot carry acknowledged=false",
+                               detail="send acknowledged=true (or omit it) with decision=approve, or decide reject")
         svc.decide_approval(incident_id, body.idempotency_key, body.actor, body.role, body.decision, body.note)
         return svc.get(incident_id)
 
@@ -476,6 +485,7 @@ def create_app(platform: Optional[Platform] = None,
         """Admit and queue (Transactional Outbox); the worker applies it. Waits briefly for the outcome:
         200 with the outcome (or a replay), 202 when the worker has not finished yet."""
         p = plat()
+        p.service.check_request(incident_id, body.idempotency_key, body.actor, body.action, body.target, body.plan_id)
         if body.dry_run:
             return p.service.execute(incident_id, body.idempotency_key, body.actor, body.role, True)
         out = p.service.queue_execution(incident_id, body.idempotency_key, body.actor, body.role)
