@@ -3,155 +3,578 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CHA-BAGAN OPS AI</title>
+<title>CHA-BAGAN OPS AI · Operator console</title>
+<!--
+  Operator console. One file, no build step, no external assets.
+
+  How this file is organised
+    1. Design tokens   colours, radius, shadow. Change a colour here and it changes everywhere.
+    2. Layout          rail (left navigation), stage (top bar + workspace), queue (incident inbox).
+    3. Components      buttons, chips, cards, tiles, stepper, tables, dialogs.
+    4. Script          state and helpers, router, one function per view, incident detail, actions.
+
+  The console only reads and calls the public API. It holds no business rules: every status,
+  verdict and number on screen comes from a response.
+-->
 <style>
+  /* ============================================================ 1. Design tokens */
   :root {
-    --bg: #f6f7f9; --panel: #fff; --ink: #1d2433; --muted: #667085; --line: #e4e7ec;
-    --accent: #1f6feb; --ok: #12805c; --warn: #b54708; --bad: #c4320a; --chip: #eef2f6;
+    --bg: #f1f5fa;            /* page */
+    --bg-glow: radial-gradient(900px 440px at 100% -10%, rgba(16, 185, 129, .16), transparent 60%),
+               radial-gradient(760px 420px at 0% 110%, rgba(99, 102, 241, .13), transparent 60%);
+    --surface: #ffffff;       /* cards */
+    --surface-2: #f6f9fd;     /* nested blocks inside cards */
+    --sunken: #ebf0f7;        /* inputs, table heads, tracks */
+    --ink: #101828;
+    --ink-2: #344054;
+    --muted: #5d6b82;
+    --line: #e1e7f0;
+    --line-2: #c6d0df;
+    --brand: #0b8457;         /* tea-leaf green */
+    --brand-ink: #086b47;
+    --brand-soft: #d3f6e5;
+    --on-brand: #ffffff;
+    --accent: #f59e0b;        /* marigold: the one warm highlight */
+    --accent-ink: #92500a;
+    --accent-soft: #ffecc2;
+    --ok: #15803d;     --ok-soft: #d2f6dc;
+    --warn: #b45309;   --warn-soft: #ffe7b5;
+    --bad: #d42a20;    --bad-soft: #ffdbd6;
+    --info: #1d5fd6;   --info-soft: #d9e7ff;
+    --violet: #6d3fd9; --violet-soft: #e8dcff;
+    /* gradients: buttons and active marks, the hero, the rail, the strip under the top bar */
+    --grad: linear-gradient(135deg, #0b8a55 0%, #0a7a80 100%);
+    --grad-hero: linear-gradient(125deg, #053b2c 0%, #0b7a52 40%, #0b6f86 72%, #4338ca 118%);
+    --grad-rail: linear-gradient(180deg, #06281d 0%, #071a22 58%, #130f30 100%);
+    --grad-line: linear-gradient(90deg, #10b981, #06b6d4, #6366f1, #f59e0b);
+    --glow: 0 12px 32px rgba(11, 122, 82, .30);
+    --rail-ink: #dcefe6; --rail-muted: #8fb3a6; --rail-line: rgba(255, 255, 255, .09); --rail-hover: rgba(255, 255, 255, .07);
+    --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
+    --shadow-2: 0 8px 24px rgba(16, 24, 40, .10);
+    --shadow-3: 0 24px 60px rgba(16, 24, 40, .24);
+    --r: 14px; --r-sm: 9px;
+    --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f1218; --panel: #171b23; --ink: #e6e9ef; --muted: #98a2b3; --line: #2a303c;
-            --accent: #58a6ff; --ok: #3fb68b; --warn: #f0a24b; --bad: #f47067; --chip: #222835; }
+  :root[data-theme="dark"] {
+    --bg: #090e14;
+    --bg-glow: radial-gradient(900px 440px at 100% -10%, rgba(52, 211, 153, .13), transparent 60%),
+               radial-gradient(760px 420px at 0% 110%, rgba(129, 140, 248, .13), transparent 60%);
+    --surface: #121a24;
+    --surface-2: #17212d;
+    --sunken: #0c131b;
+    --ink: #eef3f8;
+    --ink-2: #c5cfdb;
+    --muted: #8b99ab;
+    --line: #212d3b;
+    --line-2: #344252;
+    --brand: #34d399;
+    --brand-ink: #6ee7b7;
+    --brand-soft: rgba(52, 211, 153, .16);
+    --on-brand: #04221a;
+    --accent: #fbbf24;
+    --accent-ink: #fcd34d;
+    --accent-soft: rgba(251, 191, 36, .16);
+    --ok: #4ade80;     --ok-soft: rgba(74, 222, 128, .16);
+    --warn: #fbbf24;   --warn-soft: rgba(251, 191, 36, .16);
+    --bad: #fb7185;    --bad-soft: rgba(251, 113, 133, .17);
+    --info: #7db4ff;   --info-soft: rgba(125, 180, 255, .17);
+    --violet: #b89dff; --violet-soft: rgba(184, 157, 255, .17);
+    --grad: linear-gradient(135deg, #34d399 0%, #22d3ee 100%);
+    --grad-hero: linear-gradient(125deg, #06281d 0%, #0a5c43 42%, #0b5568 74%, #3730a3 118%);
+    --grad-rail: linear-gradient(180deg, #071711 0%, #070d14 58%, #0f0c26 100%);
+    --glow: 0 12px 34px rgba(52, 211, 153, .18);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-2: 0 8px 26px rgba(0, 0, 0, .45);
+    --shadow-3: 0 26px 64px rgba(0, 0, 0, .7);
   }
+
+  /* ============================================================ 2. Base and layout */
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
-  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; flex-wrap: wrap; }
-  header h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
-  header .who { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg-glow), var(--bg); background-attachment: fixed; color: var(--ink);
+    font: 14px/1.5 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+  ::selection { background: var(--brand-soft); }
+  a { color: var(--brand-ink); }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+  .app { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100vh; }
+
+  /* --- rail: left navigation, always dark */
+  .rail { background: var(--grad-rail); color: var(--rail-ink); display: flex; flex-direction: column; border-right: 1px solid var(--rail-line); min-height: 0; }
+  .rail-brand { display: flex; gap: 10px; align-items: center; padding: 16px 16px 14px; cursor: pointer; }
+  .rail-logo { width: 36px; height: 36px; border-radius: 11px; background: linear-gradient(135deg, #34d399, #22d3ee); color: #04221a; box-shadow: 0 6px 18px rgba(52, 211, 153, .35); display: grid; place-items: center; }
+  .rail-brand b { display: block; font-size: 13.5px; letter-spacing: .04em; color: #fff; }
+  .rail-brand span { font-size: 11px; color: var(--rail-muted); }
+  .rail-nav { flex: 1; overflow-y: auto; padding: 4px 10px 10px; }
+  .rail-group { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--rail-muted); padding: 14px 8px 6px; font-weight: 600; }
+  .rail-link {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 9px; margin-bottom: 2px;
+    border: 0; border-radius: var(--r-sm); background: transparent; color: var(--rail-ink);
+    font: inherit; font-size: 13.5px; font-weight: 500; text-decoration: none; cursor: pointer; text-align: left;
+    justify-content: flex-start; box-shadow: none;
+  }
+  .rail-link:hover { background: var(--rail-hover); color: #fff; }
+  .rail-link.on { background: linear-gradient(90deg, rgba(52, 211, 153, .26), rgba(34, 211, 238, .08)); color: #fff; box-shadow: inset 3px 0 0 #fbbf24; }
+  .rail-link .count { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, .13); color: #e6f5ee; font-variant-numeric: tabular-nums; }
+  .rail-link .count.need { background: #fbbf24; color: #2b1c00; box-shadow: 0 0 0 3px rgba(251, 191, 36, .22); }
+  .rail-link .ext { margin-left: auto; opacity: .55; width: 14px; height: 14px; }
+  .rail-foot { border-top: 1px solid var(--rail-line); padding: 12px; }
+  .operator { background: var(--rail-hover); border: 1px solid var(--rail-line); border-radius: 10px; padding: 10px; }
+  .operator label { display: block; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--rail-muted); margin-bottom: 3px; font-weight: 600; }
+  .operator input, .operator select {
+    width: 100%; background: rgba(0, 0, 0, .32); color: #fff; border: 1px solid var(--rail-line); border-radius: 7px;
+    padding: 5px 8px; font: inherit; font-size: 12.5px; margin-bottom: 8px;
+  }
+  .operator .cap { font-size: 11.5px; display: flex; align-items: center; gap: 6px; color: #9fe0bf; }
+  .operator .cap.limited { color: #f5c869; }
+  .rail-tools { display: flex; gap: 6px; margin-top: 10px; }
+  .rail-tools button {
+    flex: 1; background: transparent; border: 1px solid var(--rail-line); color: var(--rail-ink); border-radius: 7px;
+    padding: 6px 8px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; justify-content: center; box-shadow: none;
+  }
+  .rail-tools button:hover { background: var(--rail-hover); color: #fff; filter: none; }
+
+  /* --- stage: banner, top bar, workspace */
+  .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .banner { display: none; align-items: center; gap: 12px; padding: 9px 22px; background: var(--bad); color: #fff; font-weight: 600; font-size: 13px; }
+  .banner.show { display: flex; }
+  .banner button { margin-left: auto; background: rgba(255, 255, 255, .16); color: #fff; border: 1px solid rgba(255, 255, 255, .4); box-shadow: none; }
+  .topbar { display: flex; align-items: center; gap: 14px; padding: 12px 22px; background: var(--surface); border-bottom: 1px solid var(--line); position: relative; }
+  .topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--grad-line); }
+  .topbar h1 { font-size: 18px; margin: 0; font-weight: 800; letter-spacing: -.02em; }
+  .topbar .crumb { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+  .topbar .grow { flex: 1; min-width: 0; }
+  .finder {
+    display: inline-flex; align-items: center; gap: 8px; min-width: 230px; padding: 7px 10px; border-radius: var(--r-sm);
+    background: var(--sunken); border: 1px solid var(--line); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; box-shadow: none; font-weight: 400;
+  }
+  .finder:hover { border-color: var(--line-2); color: var(--ink-2); filter: none; }
+  .finder kbd { margin-left: auto; }
+  kbd { font: 11px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--surface); color: var(--muted); }
+
+  .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  .workspace.with-queue { grid-template-columns: 330px minmax(0, 1fr); }
+  .queue { display: none; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
+  .workspace.with-queue .queue { display: flex; }
+  .queue-head { padding: 14px 14px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+  .queue-head .line { display: flex; gap: 8px; align-items: center; }
+  .queue-list { flex: 1; overflow-y: auto; padding: 8px; }
+  .q-count { font-size: 12px; color: var(--muted); padding: 2px 6px 8px; }
+  .q-item {
+    display: block; width: 100%; text-align: left; background: transparent; color: var(--ink); border: 1px solid transparent;
+    border-radius: 10px; padding: 10px 11px; margin-bottom: 4px; font-weight: 400; box-shadow: none; cursor: pointer;
+  }
+  .q-item:hover { background: var(--surface-2); border-color: var(--line); filter: none; }
+  .q-item.active { background: linear-gradient(120deg, var(--brand-soft), var(--info-soft)); border-color: var(--brand); box-shadow: inset 3px 0 0 var(--brand); }
+  .q-top { display: flex; align-items: center; gap: 8px; }
+  .q-id { font: 600 13px var(--mono); }
+  .q-sum { font-size: 12.5px; color: var(--muted); margin-top: 5px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .letter { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--sunken); border: 1px solid var(--line); font: 700 11.5px var(--mono); color: var(--ink-2); }
+  .letter.lg { width: 38px; height: 38px; border-radius: 10px; font-size: 16px; background: var(--brand-soft); border-color: transparent; color: var(--brand-ink); }
+  .pick:nth-child(4n+2) .letter.lg { background: var(--info-soft); color: var(--info); }
+  .pick:nth-child(4n+3) .letter.lg { background: var(--violet-soft); color: var(--violet); }
+  .pick:nth-child(4n) .letter.lg { background: var(--accent-soft); color: var(--accent-ink); }
+
+  #detail { overflow-y: auto; padding: 22px 24px 60px; min-width: 0; }
+  #detail > .page { max-width: 1320px; margin: 0 auto; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .page > * { animation: rise .2s ease-out both; }
+  .page.still > * { animation: none; }
+  @media (prefers-reduced-motion: reduce) { .page > * { animation: none; } }
+
+  /* --- small screens: the rail becomes a top strip, the queue stacks above the detail */
+  @media (max-width: 980px) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: auto; min-height: 100vh; }
+    .rail { flex-direction: row; align-items: center; overflow-x: auto; }
+    .rail-nav { display: flex; gap: 2px; padding: 6px; overflow: visible; }
+    .rail-group, .rail-foot, .rail-brand span { display: none; }
+    .rail-link { width: auto; white-space: nowrap; margin: 0; }
+    .workspace.with-queue { grid-template-columns: minmax(0, 1fr); }
+    .queue { max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .finder { min-width: 0; } .finder span, .finder kbd { display: none; }
+    #detail { padding: 16px 14px 50px; overflow-y: visible; }
+    .rail-brand { padding: 10px 12px; } .rail-brand b { white-space: nowrap; }
+    .topbar { padding: 10px 14px; gap: 8px; } .topbar .crumb { display: none; }
+    .stage, .workspace { min-height: auto; }
+    .queue { max-height: 260px; }
+  }
+  @media (max-width: 620px) {
+    #health { display: none; }
+    .head { flex-wrap: wrap; } .head > .grow { flex-basis: 60%; }
+    .kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .kv > div:nth-child(even) { margin-bottom: 8px; }
+  }
+
+  /* ============================================================ 3. Components */
   input, select, button, textarea { font: inherit; color: inherit; }
-  input, select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
-  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
-  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
-  button.danger { background: var(--bad); }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px 20px; }
-  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
-  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  main > *, .grid2 > * { min-width: 0; }
-  .panel, td, .kv div, .step, button { overflow-wrap: anywhere; }
-  .lifecycle span, .chip { overflow-wrap: normal; }
-  pre { max-width: 100%; overflow: auto; }
-  .scroll { overflow-x: auto; max-width: 100%; }
-  .traj td:nth-child(1), .traj td:nth-child(2), .traj td:nth-child(3), .traj td:last-child { white-space: nowrap; overflow-wrap: normal; }
-  .traj td:nth-child(4) { min-width: 220px; } .traj td:nth-child(5) { min-width: 200px; }
-  .list button.item { display: block; width: 100%; text-align: left; background: transparent; color: var(--ink); border: 1px solid var(--line); margin-bottom: 6px; padding: 8px 10px; }
-  .list button.item.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; white-space: nowrap; }
-  .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
-  .muted { color: var(--muted); }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 1200px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; }
-  td.num { font-variant-numeric: tabular-nums; text-align: right; }
-  .lifecycle { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0 2px; }
-  .lifecycle span { font-size: 11px; padding: 3px 7px; border-radius: 4px; background: var(--chip); color: var(--muted); }
-  .lifecycle span.on { background: var(--accent); color: #fff; }
-  .lifecycle span.esc { background: var(--bad); color: #fff; }
-  .kv { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; }
-  .kv div:nth-child(odd) { color: var(--muted); }
-  .step { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
-  .step .guards { margin: 6px 0 0 0; padding-left: 18px; font-size: 13px; }
-  .toast { position: fixed; right: 20px; bottom: 20px; max-width: 520px; padding: 12px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.15); display: none; z-index: 5; }
-  .toast.err { border-color: var(--bad); } .toast b { display: block; margin-bottom: 4px; }
-  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
-  details summary { cursor: pointer; color: var(--muted); }
-  .bar { height: 8px; background: var(--chip); border-radius: 4px; overflow: hidden; }
-  .bar > i { display: block; height: 100%; background: var(--bad); }
-  /* navigation, guidance and states */
-  header nav { display: flex; gap: 4px; flex-wrap: wrap; }
-  header nav button, header nav a { background: transparent; color: var(--muted); border: 0; border-radius: 6px; padding: 6px 10px; text-decoration: none; font-size: 13px; cursor: pointer; }
-  header nav button:hover, header nav a:hover { background: var(--chip); color: var(--ink); }
-  header nav button.on { background: var(--chip); color: var(--accent); font-weight: 600; }
-  header .sub { color: var(--muted); font-size: 12px; }
-  button { transition: filter .12s, background .12s; }
+  input, select, textarea {
+    background: var(--sunken); border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 7px 10px; font-size: 13px;
+  }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  button {
+    background: var(--grad); color: var(--on-brand); border: 1px solid transparent; border-radius: var(--r-sm);
+    padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; box-shadow: var(--shadow-1);
+    transition: filter .12s, border-color .12s, background .12s; white-space: nowrap;
+  }
   button:hover:not(:disabled) { filter: brightness(1.08); }
-  button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .panel h2 .tag, .tag { font-size: 10px; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; background: var(--chip); color: var(--muted); margin-left: 6px; vertical-align: 1px; text-transform: none; font-weight: 500; }
-  .stepno { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; margin-right: 6px; letter-spacing: 0; }
-  .next { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin: 8px 0 10px; background: var(--bg); }
-  .next.warn { border-left-color: var(--warn); } .next.ok { border-left-color: var(--ok); } .next.bad { border-left-color: var(--bad); }
-  .next b { display: block; margin-bottom: 2px; }
-  .lifecycle span.done { color: var(--ok); }
-  .guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
-  .guide .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-  .guide .card b { display: block; margin-bottom: 4px; }
-  .list .count { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
-  aside details.panel > summary { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
-  aside details.panel[open] > summary { margin-bottom: 10px; }
-  .toast { border-left: 4px solid var(--ok); } .toast.err { border-left-color: var(--bad); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.ghost { background: var(--surface); color: var(--ink-2); border-color: var(--line-2); box-shadow: none; }
+  button.ghost:hover:not(:disabled) { border-color: var(--brand); color: var(--brand-ink); filter: none; }
+  button.ok-btn { background: var(--ok); color: var(--on-brand); }
+  button.warn-btn { background: var(--warn); color: var(--on-brand); }
+  button.danger { background: var(--bad); color: var(--on-brand); }
+  button.sm { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+  button.lead { padding: 9px 18px; font-size: 13.5px; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .head { display: flex; gap: 14px; align-items: flex-start; }
+  .head > .grow { flex: 1; min-width: 0; }
+  .head .title { font-size: 21px; font-weight: 800; letter-spacing: -.02em; }
+  .between { justify-content: space-between; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+  .grid { display: grid; gap: 14px; margin-bottom: 14px; }
+  .grid > * { min-width: 0; margin-bottom: 0 !important; }
+  .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cols-auto { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  @media (max-width: 1240px) { .cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cols-2, .cols-3 { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 620px) { .cols-4 { grid-template-columns: minmax(0, 1fr); } }
+
+  /* card: the one container every section uses */
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-1); margin-bottom: 14px; overflow-wrap: anywhere; }
+  .card-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 13px 18px; border-bottom: 1px solid var(--line); }
+  .card-h h3 { margin: 0; font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-h h3::before { content: ""; width: 8px; height: 8px; border-radius: 3px; background: var(--grad); flex-shrink: 0; }
+  .card-h .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .card-b { padding: 16px 18px; }
+  .card-b > :first-child { margin-top: 0; } .card-b > :last-child { margin-bottom: 0; }
+  .card h4 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; font-weight: 650; }
+  .req { font: 600 10.5px var(--mono); padding: 2px 6px; border-radius: 5px; background: var(--sunken); color: var(--muted); border: 1px solid var(--line); letter-spacing: .02em; }
+  .block { border: 1px solid var(--line); border-radius: 10px; padding: 13px 14px; margin-bottom: 10px; background: var(--surface-2); }
+
+  /* chips */
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; background: var(--sunken); border: 1px solid var(--line); font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--ink-2); text-decoration: none; }
+  .chip.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+  .chip.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .chip.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  .chip.info, .chip.accent { background: var(--info-soft); color: var(--info); border-color: transparent; }
+  .chip.violet, .chip.purple { background: var(--violet-soft); color: var(--violet); border-color: transparent; }
+  .chip.wrap { white-space: normal; border-radius: 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+  .dot.live { animation: beat 1.8s infinite; }
+  @keyframes beat { 50% { opacity: .35; } }
+
+  /* tiles: one number each */
+  .tile { background: linear-gradient(135deg, var(--tone-soft, transparent), transparent 72%), var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 15px 17px; box-shadow: var(--shadow-1); display: flex; gap: 12px; align-items: center; justify-content: space-between; position: relative; overflow: hidden; }
+  .tile::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tone, var(--line-2)); }
+  .tile.ok { --tone: var(--ok); --tone-soft: var(--ok-soft); } .tile.warn { --tone: var(--warn); --tone-soft: var(--warn-soft); }
+  .tile.bad { --tone: var(--bad); --tone-soft: var(--bad-soft); } .tile.info { --tone: var(--info); --tone-soft: var(--info-soft); }
+  .tile-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .tile-val { font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; margin: 3px 0 2px; font-variant-numeric: tabular-nums; color: var(--tone, var(--ink)); }
+  .tile-val.word { font-size: 18px; }
+  .tile-sub { font-size: 12px; color: var(--muted); }
+  button.tile { text-align: left; color: inherit; font-weight: 400; cursor: pointer; width: 100%; }
+  button.tile:hover { border-color: var(--tone, var(--brand)); box-shadow: var(--shadow-2); transform: translateY(-1px); filter: none; }
+
+  /* stepper: the incident lifecycle */
+  .stepper { display: flex; margin: 16px 0 4px; overflow-x: auto; padding-bottom: 4px; }
+  .stp { flex: 1; min-width: 86px; position: relative; text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+  .stp::before { content: ""; position: absolute; top: 12px; left: -50%; width: 100%; height: 2px; background: var(--line-2); }
+  .stp:first-child::before { display: none; }
+  .stp i { position: relative; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; margin: 0 auto 6px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-2); font: 700 11px var(--mono); font-style: normal; color: var(--muted); }
+  .stp.done { color: var(--ok); } .stp.done i { background: var(--ok); border-color: var(--ok); color: var(--on-brand); } .stp.done::before, .stp.on::before { background: var(--ok); }
+  .stp.on { color: var(--ink); } .stp.on i { background: var(--grad); border-color: var(--brand); color: var(--on-brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+
+  /* next: what the operator should do now */
+  .next { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 10px; padding: 14px 16px; background: var(--info-soft); margin: 12px 0; }
+  .next.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+  .next.ok { border-left-color: var(--ok); background: var(--ok-soft); }
+  .next.bad { border-left-color: var(--bad); background: var(--bad-soft); }
+  .next .say { flex: 1; min-width: 240px; }
+  .next b { display: block; font-size: 14.5px; margin-bottom: 2px; }
+  .next span.t { color: var(--ink-2); font-size: 13px; }
+  .dock { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  /* tabs */
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 4px 0 16px; overflow-x: auto; }
+  .tabs button { background: transparent; color: var(--muted); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 9px 14px; box-shadow: none; white-space: nowrap; margin-bottom: -1px; }
+  .tabs button:hover:not(:disabled) { color: var(--ink); filter: none; }
+  .tabs button.on { color: var(--brand-ink); border-bottom-color: var(--brand); background: linear-gradient(180deg, transparent, var(--brand-soft)); border-radius: 8px 8px 0 0; }
+
+  /* tables, key-value, diffs */
+  .scroll { overflow-x: auto; max-width: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; background: var(--surface-2); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface-2); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .wide td:nth-child(1), .wide td:nth-child(2), .wide td:nth-child(3) { white-space: nowrap; overflow-wrap: normal; }
+  .wide td:nth-child(4) { min-width: 220px; } .wide td:nth-child(5) { min-width: 190px; }
+  .kv { display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 9px 14px; font-size: 13.5px; }
+  .kv > div:nth-child(odd) { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .diff { display: inline-flex; align-items: center; gap: 7px; font: 12.5px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+  .diff .was { color: var(--ok); text-decoration: line-through; } .diff .now { color: var(--bad); font-weight: 700; }
+  .diff.heal .was { color: var(--bad); text-decoration: none; } .diff.heal .now { color: var(--ok); }
+  code { font: 12px var(--mono); background: var(--sunken); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); }
+  code.copyable { cursor: copy; } code.copyable:hover { border-color: var(--brand); color: var(--brand-ink); }
+  pre { max-width: 100%; overflow: auto; background: var(--sunken); border: 1px solid var(--line); padding: 12px; border-radius: 9px; font: 12px/1.5 var(--mono); }
+  pre code { background: none; border: 0; padding: 0; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  ul.plain { margin: 0; padding-left: 18px; font-size: 13px; } ul.plain li { margin-bottom: 3px; }
+
+  /* guards, bars, topology */
+  .guards { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .guard { font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); display: inline-flex; gap: 6px; align-items: center; }
+  .guard.pass { color: var(--ok); } .guard.hold { background: var(--warn-soft); color: var(--warn); border-color: transparent; font-weight: 600; } .guard.refuse { background: var(--bad-soft); color: var(--bad); border-color: transparent; font-weight: 600; }
+  .bar { height: 7px; background: var(--sunken); border-radius: 99px; overflow: hidden; margin-top: 6px; border: 1px solid var(--line); }
+  .bar > i { display: block; height: 100%; background: var(--grad); border-radius: 99px; }
+  .bar.warn > i { background: var(--warn); } .bar.bad > i { background: var(--bad); }
+  .mesh { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; }
+  .mesh svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; border: 1.5px solid var(--ok); }
+
+  /* hero and pick cards */
+  .hero { background: var(--grad-hero); box-shadow: var(--glow); color: #e6f1ea; border-radius: 20px; padding: 30px 32px; margin-bottom: 14px; display: flex; gap: 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; position: relative; overflow: hidden; }
+  .hero::after { content: ""; position: absolute; right: -70px; top: -90px; width: 300px; height: 300px; border-radius: 50%; border: 46px solid rgba(255, 255, 255, .09); pointer-events: none; }
+  .hero::before { content: ""; position: absolute; left: 34%; bottom: -150px; width: 320px; height: 240px; border-radius: 50%; background: rgba(251, 191, 36, .28); filter: blur(70px); pointer-events: none; }
+  .hero > * { position: relative; z-index: 1; }
+  .hero h2 { margin: 0 0 8px; font-size: 30px; font-weight: 800; letter-spacing: -.03em; color: #fff; }
+  .hero p { margin: 0; max-width: 640px; color: #d9f0e6; font-size: 14.5px; }
+  .hero .row { position: relative; z-index: 1; }
+  .hero button { background: #ffffff; color: #064e3b; box-shadow: 0 6px 18px rgba(0, 0, 0, .22); }
+  .hero button.ghost { background: rgba(255, 255, 255, .10); color: #fff; border-color: rgba(255, 255, 255, .38); box-shadow: none; }
+  .hero button.ghost:hover:not(:disabled) { color: #fff; border-color: #fff; background: rgba(255, 255, 255, .18); }
+  .steps4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+  .steps4 > div { padding: 4px 16px; border-left: 1px solid var(--line); }
+  .steps4 > div:first-child { border-left: 0; padding-left: 0; }
+  .steps4 b { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+  .steps4 .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--grad); color: var(--on-brand); font: 700 11px var(--mono); }
+  @media (max-width: 1100px) { .steps4 { grid-template-columns: minmax(0, 1fr); gap: 12px; } .steps4 > div { border-left: 0; padding-left: 0; } }
+  .pick, .q-item, button.tile { white-space: normal; }
+  .pick { display: flex; gap: 12px; align-items: flex-start; text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); padding: 13px 14px; font-weight: 400; box-shadow: var(--shadow-1); cursor: pointer; width: 100%; }
+  .pick:hover:not(:disabled) { border-color: var(--brand); box-shadow: var(--shadow-2); transform: translateY(-2px); filter: none; }
+  .pick { justify-content: flex-start; align-items: center; min-height: 68px; }
+  .pick .letter { flex-shrink: 0; white-space: nowrap; }
+  .pick-text { flex: 1; min-width: 0; }
+  .pick b { display: block; font-size: 13.5px; line-height: 1.35; }
+  .pick .muted { display: block; font-size: 12px; margin-top: 3px; }
+  .pick code { font-size: 11px; }
+  .wide-picks { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .wide-picks .letter.lg { font-size: 13px; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pills button { background: var(--surface); color: var(--ink-2); border: 1px solid var(--line-2); box-shadow: none; padding: 5px 11px; border-radius: 99px; font-size: 12.5px; }
+  .pills button:hover:not(:disabled) { border-color: var(--brand); filter: none; }
+  .pills button.on { background: var(--grad); color: var(--on-brand); border-color: transparent; }
+  .empty { text-align: center; padding: 46px 20px; color: var(--muted); }
+  .empty b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+  .empty button { margin-top: 14px; }
+  .flow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .flow .arrow { color: var(--line-2); }
+
+  /* toast, dialogs, command palette */
+  .toast { position: fixed; right: 22px; bottom: 22px; max-width: 460px; padding: 13px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); border-left: 4px solid var(--ok); box-shadow: var(--shadow-3); display: none; z-index: 60; font-size: 13px; }
+  .toast.err { border-left-color: var(--bad); }
+  .toast b { display: block; margin-bottom: 2px; font-size: 13.5px; }
+  dialog { border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface); color: var(--ink); padding: 0; width: min(580px, 94vw); box-shadow: var(--shadow-3); }
+  dialog.wide { width: min(900px, 95vw); }
+  dialog::backdrop { background: rgba(8, 12, 10, .6); backdrop-filter: blur(3px); }
+  .modal-head { padding: 15px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .modal-head h3 { margin: 0; font-size: 15.5px; }
+  .modal-body { padding: 18px; max-height: 70vh; overflow: auto; }
+  .modal-foot { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; background: var(--surface-2); border-radius: 0 0 16px 16px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 5px; }
+  .field input, .field textarea, .field select { width: 100%; }
+  #palette { width: min(620px, 94vw); margin-top: 12vh; }
+  #palInput { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 16px 18px; font-size: 15px; box-shadow: none; }
+  #palList { max-height: 46vh; overflow-y: auto; padding: 6px; }
+  .pal-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+  .pal-item.sel { background: var(--brand-soft); }
+  .pal-item .hint { margin-left: auto; font-size: 11.5px; color: var(--muted); }
+  .pal-foot { padding: 8px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); display: flex; gap: 14px; }
 </style>
 </head>
 <body>
-<header>
-  <div><h1>CHA-BAGAN OPS AI</h1><div class="sub">SLO-driven incident response with guardrails</div></div>
-  <span id="health" class="chip" role="status">checking…</span>
-  <nav aria-label="Views">
-    <button id="navHome" class="on" title="Incidents and how to start">Incidents</button>
-    <button id="navAdv" title="Part II: mechanism attribution over scenarios I-Q">Analysis</button>
-    <button id="navMeta" title="The platform's own SLO, worker, queue and alerts">Platform</button>
-    <button id="navRel" title="Rolling release and rollback of this application">Releases</button>
-    <button id="navSaga" title="Remediation through Git pull requests">Git sagas</button>
-    <a id="navGrafana" href="http://localhost:3001/d/chabagan-ops" target="_blank" rel="noopener" title="Live dashboard (needs deploy/observability running)">Dashboard ↗</a>
-    <a href="/docs" target="_blank" rel="noopener" title="OpenAPI reference">API ↗</a>
-  </nav>
-  <div class="who">
-    <label>Actor <input id="actor" value="nadia.rahman" size="13"></label>
-    <label>Role
-      <select id="role"><option>sre-oncall</option><option>incident-commander</option><option>platform</option></select>
-    </label>
-  </div>
-</header>
-<main>
-  <aside>
-    <div class="panel">
-      <h2><span class="stepno">1</span>Replay a scenario</h2>
-      <div class="row"><select id="scenario" aria-label="Scenario" style="flex:1;min-width:0"></select><button id="open">Open incident</button></div>
-      <p class="muted" id="scenarioNote" style="margin:8px 0 0;font-size:12px">The platform reads the scenario's telemetry and decides for itself what is wrong.</p>
+
+<!-- Icon sprite: reference with <svg class="i"><use href="#i-name"/></svg> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 15-14-1 10-6 15-14 15"/><path d="M5 19c3-5 6-8 10-10"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19L12 3.5z"/><path d="M12 10v4.5M12 17.3v.2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 7.2v9.6M18 11.2c0 4-7 3-11.2 5.9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.5 3.2 7.8 7.5 9 4.3-1.2 7.5-4.5 7.5-9V6L12 3z"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-8"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- ======================================================= Rail: where am I, who am I -->
+  <aside class="rail">
+    <div class="rail-brand" onclick="go('overview')" title="Overview">
+      <div class="rail-logo"><svg class="i"><use href="#i-leaf"/></svg></div>
+      <div><b>CHA-BAGAN OPS AI</b><span>Incident response with guardrails</span></div>
     </div>
-    <div class="panel">
-      <h2><span class="stepno">2</span>Incidents</h2>
-      <div class="row" style="margin-bottom:8px">
-        <select id="filter" aria-label="Filter by status"><option value="">all statuses</option></select>
-        <button class="ghost" id="expire" title="Escalate approvals that have timed out">Expire approvals</button>
+    <nav class="rail-nav" aria-label="Views">
+      <div class="rail-group">Respond</div>
+      <button class="rail-link" data-nav="overview"><svg class="i"><use href="#i-grid"/></svg>Overview</button>
+      <button class="rail-link" data-nav="incidents"><svg class="i"><use href="#i-alert"/></svg>Incidents<span class="count" id="navCount" hidden></span></button>
+      <div class="rail-group">Investigate</div>
+      <button class="rail-link" data-nav="analysis"><svg class="i"><use href="#i-search"/></svg>Analysis</button>
+      <button class="rail-link" data-nav="sagas"><svg class="i"><use href="#i-git"/></svg>Git sagas</button>
+      <div class="rail-group">Operate</div>
+      <button class="rail-link" data-nav="platform"><svg class="i"><use href="#i-pulse"/></svg>Platform health</button>
+      <button class="rail-link" data-nav="releases"><svg class="i"><use href="#i-layers"/></svg>Releases</button>
+      <button class="rail-link" data-nav="controls"><svg class="i"><use href="#i-shield"/></svg>Safety controls</button>
+      <div class="rail-group">Elsewhere</div>
+      <a class="rail-link" id="navGrafana" href="http://localhost:3001/d/chabagan-ops" target="_blank" rel="noopener"><svg class="i"><use href="#i-chart"/></svg>Grafana<svg class="i ext"><use href="#i-ext"/></svg></a>
+      <a class="rail-link" href="/docs" target="_blank" rel="noopener"><svg class="i"><use href="#i-book"/></svg>API reference<svg class="i ext"><use href="#i-ext"/></svg></a>
+    </nav>
+    <div class="rail-foot">
+      <div class="operator" title="Recorded with every decision you make">
+        <label for="actor">Acting as</label>
+        <input id="actor" value="nadia.rahman" autocomplete="off">
+        <label for="role">Role</label>
+        <select id="role">
+          <option value="sre-oncall">sre-oncall</option>
+          <option value="incident-commander">incident-commander</option>
+          <option value="platform">platform</option>
+        </select>
+        <div class="cap" id="roleCap"></div>
       </div>
-      <div class="list" id="list"></div>
-    </div>
-    <div class="panel">
-      <h2>Advanced analysis <span class="tag">Part II</span></h2>
-      <div class="row"><select id="adv" aria-label="Advanced scenario" style="flex:1;min-width:0"></select><button id="advRun">Analyse</button></div>
-      <p class="muted" id="advNote" style="margin:6px 0 0;font-size:12px"></p>
-    </div>
-    <div class="panel">
-      <h2>Platform itself <span class="tag">R13 · R17 · 14A</span></h2>
-      <div class="row"><button id="metaBtn" class="ghost">Health and alerts</button><button id="sagaList" class="ghost">Git sagas</button><button id="relBtn" class="ghost">Releases</button></div>
-      <p class="muted" id="metaNote" style="margin:6px 0 0;font-size:12px"></p>
-    </div>
-    <details class="panel" id="controlPanel">
-      <summary>Agent controls (human only)</summary>
-      <div class="row"><span id="ks" class="chip">kill switch …</span><button id="ksBtn" class="danger">Kill switch</button></div>
-      <p class="muted" style="margin:6px 0;font-size:12px">The kill switch drops every action to observe-only. Autonomy is set per action: L0 observe, L1 suggest, L2 act with approval, L3 act within guardrails.</p>
-      <div class="row">
-        <select id="autoAction" aria-label="Action"></select>
-        <select id="autoLevel" aria-label="Autonomy level"><option>L0</option><option>L1</option><option>L2</option><option>L3</option></select>
-        <button class="ghost" id="autoBtn">Set level</button>
+      <div class="rail-tools">
+        <button id="themeBtn" type="button" title="Switch between light and dark"><svg class="i"><use href="#i-moon"/></svg><span id="themeLabel">Dark</span></button>
       </div>
-      <p class="muted" id="autoNote" style="margin:6px 0 0;font-size:12px"></p>
-    </details>
+    </div>
   </aside>
-  <section id="detail" aria-live="polite"></section>
-</main>
+
+  <!-- ======================================================= Stage -->
+  <div class="stage">
+    <div class="banner" id="ksBanner" role="alert">
+      <svg class="i"><use href="#i-shield"/></svg>
+      <span>Kill switch is ON. Every action is held at L0 (observe only) until a human releases it.</span>
+      <button class="sm" onclick="go('controls')">Open safety controls</button>
+    </div>
+    <header class="topbar">
+      <div class="grow">
+        <h1 id="pageTitle">Overview</h1>
+        <div class="crumb" id="pageSub"></div>
+      </div>
+      <button class="finder" id="finder" type="button" title="Search views, scenarios and incidents">
+        <svg class="i"><use href="#i-search"/></svg><span>Jump to…</span><kbd>Ctrl K</kbd>
+      </button>
+      <span id="health" class="chip" role="status"><span class="dot live"></span>checking…</span>
+      <button id="newIncident" type="button"><svg class="i"><use href="#i-plus"/></svg>New incident</button>
+    </header>
+
+    <div class="workspace" id="workspace">
+      <section class="queue" aria-label="Incident inbox">
+        <div class="queue-head">
+          <input id="incSearch" type="search" placeholder="Search id, scenario, cause…" aria-label="Search incidents">
+          <div class="line">
+            <select id="filter" aria-label="Filter incidents" style="flex:1;min-width:0">
+              <option value="">All incidents</option>
+              <option value="@active">Active</option>
+              <option value="@human">Waiting on a human</option>
+            </select>
+            <button class="ghost sm" id="expire" title="Escalate approvals that have timed out">Expire timeouts</button>
+          </div>
+        </div>
+        <div class="queue-list" id="list"></div>
+      </section>
+      <main id="detail" aria-live="polite"></main>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="alert"></div>
+
+<dialog id="appModal" aria-labelledby="modalTitle">
+  <div class="modal-head">
+    <h3 id="modalTitle">Action</h3>
+    <button type="button" class="ghost sm" id="modalCloseBtn" aria-label="Close">Close</button>
+  </div>
+  <form method="dialog" id="modalForm">
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot">
+      <button type="button" class="ghost" id="modalCancelBtn">Cancel</button>
+      <button type="submit" id="modalSubmitBtn">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="palette" aria-label="Jump to">
+  <input id="palInput" type="text" placeholder="Type a view, a scenario letter or an incident id…" autocomplete="off" aria-label="Search">
+  <div id="palList" role="listbox"></div>
+  <div class="pal-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+</dialog>
+
 <script>
+/* ============================================================ 4.1 State and helpers */
 const STATUSES = ["DETECTED","ATTRIBUTING","ATTRIBUTED","NEEDS_REVIEW","PLANNING","AWAITING_APPROVAL","EXECUTING","VERIFYING","RESOLVED","ESCALATED"];
+const PATH = ["DETECTED","ATTRIBUTING","ATTRIBUTED","PLANNING","AWAITING_APPROVAL","EXECUTING","VERIFYING","RESOLVED"];   // the stepper
+const HUMAN = ["AWAITING_APPROVAL","NEEDS_REVIEW"];        // statuses that wait on a person
+const CLOSED = ["RESOLVED","ESCALATED"];
+const TRANSIENT = ["DETECTED","ATTRIBUTING","EXECUTING"];  // statuses that change without a click
+const ADAPTERS = ["fixture","prometheus","prometheus_replica","loki","tempo"];
+
+/* Everything the console remembers between renders lives here. */
+const S = { view: "overview", arg: null, tab: "evidence", tabKey: "", forceTab: null, reasoner: "rules",
+            list: [], control: null, scenarios: [], adv: [], slo: null, advSel: null };
+let current = null;   // id of the incident on screen, or null
+
 const $ = (id) => document.getElementById(id);
-let current = null;
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct = (v, d = 3) => v == null ? "n/a" : (v * 100).toFixed(d) + "%";
 const who = () => ({ actor: $("actor").value.trim(), role: $("role").value });
+const chip = (text, tone) => `<span class="chip ${tone || ""}">${esc(text)}</span>`;
+const chipS = chip;
+const statusTone = (s) => s === "RESOLVED" ? "ok" : s === "ESCALATED" ? "bad" : HUMAN.includes(s) ? "warn" : "info";
+const statusChip = (s) => chip(String(s).replace(/_/g, " "), statusTone(s));
+const sevChip = (s) => s ? chip(s, s === "SEV-1" ? "bad" : s === "SEV-2" ? "warn" : "") : "";
+const icon = (name) => `<svg class="i"><use href="#i-${name}"/></svg>`;
+const list = (title, xs) => xs && xs.length ? `<h4>${esc(title)}</h4><ul class="plain">${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+
+/* card("Title", bodyHtml, { req: "R1", right: html, id }) — the container every section uses */
+function card(title, body, o = {}) {
+  return `<section class="card" ${o.id ? `id="${o.id}"` : ""}>
+    <header class="card-h"><h3>${title}${o.req ? ` <span class="req">${esc(o.req)}</span>` : ""}</h3>${o.right ? `<div class="right">${o.right}</div>` : ""}</header>
+    <div class="card-b">${body}</div></section>`;
+}
+function tile(label, value, sub, tone = "", extra = "") {
+  return `<div class="tile ${tone}"><div><div class="tile-label">${esc(label)}</div><div class="tile-val ${/^[\d.,%×\s/n]+a?$/.test(String(value)) ? "" : "word"}">${esc(value)}</div><div class="tile-sub">${sub}</div></div>${extra}</div>`;
+}
+/* page(html): replace the main area. still=true redraws in place, without the entrance animation or a scroll jump. */
+const page = (html, still = false) => { $("detail").innerHTML = `<div class="page ${still ? "still" : ""}">${html}</div>`; if (!still) $("detail").scrollTop = 0; };
+const loading = (text) => page(`<div class="card"><div class="card-b muted">${esc(text)}</div></div>`);
+function errorPanel(e) {
+  const b = e.body || {};
+  page(card("This view could not be loaded", `<div class="next bad"><div class="say"><b>${esc(e.status || "")} ${esc(b.error || "error")}</b><span class="t">${esc(b.message || e.message)}${b.detail ? " — " + esc(b.detail) : ""}. The rest of the console still works.</span></div></div>`));
+}
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (isNaN(dt.getTime())) return String(iso);
+  const bst = new Date(dt.getTime() + 6 * 3600 * 1000);
+  return `${bst.toISOString().slice(11, 19)} BST (${dt.toISOString().slice(11, 19)}Z)`;
+}
 
 async function api(method, path, body) {
   const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -162,438 +585,920 @@ async function api(method, path, body) {
 function toast(title, text, isErr) {
   const t = $("toast"); t.className = "toast" + (isErr ? " err" : "");
   t.innerHTML = `<b>${esc(title)}</b>${esc(text)}`; t.style.display = "block";
-  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", isErr ? 9000 : 4000);
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", isErr ? 9000 : 4200);
 }
+function toastError(e) {
+  const b = e.body || {};
+  toast(`${e.status || ""} ${b.error || "Error"}`.trim(), `${b.message || e.message}${b.detail ? " — " + b.detail : ""}${b.state ? " [state: " + b.state + "]" : ""}`, true);
+}
+/* run(label, fn): do one write, say what happened, redraw. A refusal from the API is shown, never hidden. */
 async function run(label, fn) {
-  try { const r = await fn(); if (label) toast(label, r && r.replayed ? "replay: original outcome returned, side effect not applied again" : "done"); await refresh(); return r; }
-  catch (e) { const b = e.body || {}; toast(`${e.status || ""} ${b.error || "error"}`, `${b.message || e.message}${b.detail ? " — " + b.detail : ""}${b.state ? " [state: " + b.state + "]" : ""}`, true); await refresh(); }
-}
-
-const NEXT = {
-  DETECTED: ["", "Detected", "The platform is computing the indicator and correlating evidence."],
-  ATTRIBUTING: ["", "Attributing", "The platform is correlating changes, logs, traces and metrics."],
-  ATTRIBUTED: ["", "Next: confirm the cause, then ask for a plan", "Check the attribution and its evidence below. If it is right, confirm it; if not, correct it."],
-  NEEDS_REVIEW: ["warn", "Next: a human review is needed", "The platform declined to name a cause, or a step was rejected. Read what it found and what is missing, then confirm or supply the cause."],
-  PLANNING: ["", "Next: ask for a plan", "The platform proposes the least invasive step first and runs every step through the safety guards."],
-  AWAITING_APPROVAL: ["warn", "Next: a named human must approve", "A guard is holding the step. Switch the role (top right) to sre-oncall or incident-commander, then approve, reject or escalate."],
-  EXECUTING: ["", "Queued for the worker", "The action is applied by the worker, not in this request. It will move on by itself."],
-  VERIFYING: ["", "Next: verify the recovery", "The action was applied. Verification checks the indicator after a hold period; an action that ran is not yet a recovery."],
-  RESOLVED: ["ok", "Resolved", "Recovery was verified and a human closed the incident. Budget consumption is recorded below."],
-  ESCALATED: ["bad", "Escalated to a human", "The platform stopped and handed over with the evidence bundle. It will not retry on its own."],
-};
-const nextStep = (st) => { const n = NEXT[st]; return n ? `<div class="next ${n[0]}"><div><b>${esc(n[1])}</b><span class="muted">${esc(n[2])}</span></div></div>` : ""; };
-async function view(id, fn) {  // a view that cannot load says so on the page, never only in the console
-  nav(id);
-  try { await fn(); }
-  catch (e) { const b = e.body || {}; $("detail").innerHTML = `<div class="panel"><h2>This view could not be loaded</h2><div class="next bad"><div><b>${esc(e.status || "")} ${esc(b.error || "error")}</b><span class="muted">${esc(b.message || e.message)}${b.detail ? " — " + esc(b.detail) : ""}. The rest of the console keeps working; if the server was just updated, restart it and reload this page.</span></div></div></div>`; }
-}
-function nav(id) { document.querySelectorAll("header nav button").forEach(b => b.classList.toggle("on", b.id === id)); }
-function home() {
-  nav("navHome"); current = null;
-  $("detail").innerHTML = `
-  <div class="panel">
-    <h2>Start here</h2>
-    <p style="margin:0">This console replays an outage from supplied telemetry and shows every decision the platform makes about it: what it measured, what it blamed, what it proposes, what it refused and why.</p>
-    <div class="guide">
-      <div class="card"><b><span class="stepno">1</span>Replay a scenario</b><span class="muted">Pick A to H on the left and open an incident. The platform is told nothing about the fault.</span></div>
-      <div class="card"><b><span class="stepno">2</span>Read the evidence</b><span class="muted">Indicator with exclusions and burn rate, the attributed change with its evidence, and the blast radius.</span></div>
-      <div class="card"><b><span class="stepno">3</span>Plan and approve</b><span class="muted">Each step shows the guards that passed or held it. Approval needs the sre-oncall or incident-commander role.</span></div>
-      <div class="card"><b><span class="stepno">4</span>Verify and close</b><span class="muted">An applied action is not a recovery. Verification checks the indicator; a human closes.</span></div>
-    </div>
-    <p class="muted" style="margin:12px 0 0;font-size:12px">Good first runs: <b>A</b> (rollback held because a human changed the object minutes ago), <b>G</b> (refused: a GitOps controller would undo it), <b>H</b> (the remediation fails and the platform escalates instead of looping).</p>
-  </div>
-  <div class="panel">
-    <h2>Other views</h2>
-    <div class="guide" style="margin-top:0">
-      <div class="card"><b>Analysis</b><span class="muted">Part II scenarios I to Q: mechanism attribution over 72 hours of telemetry, with telemetry failover.</span></div>
-      <div class="card"><b>Platform</b><span class="muted">The platform's own SLO, worker heartbeat, queue, and the three alerts with their firing and clearing history.</span></div>
-      <div class="card"><b>Releases</b><span class="muted">Rolling release of this application; a bad release is rolled back through the same path as any incident.</span></div>
-      <div class="card"><b>Dashboard</b><span class="muted">Grafana: per-service burn and budget, worker, queue, actions and latency. Needs deploy/observability running.</span></div>
-    </div>
-  </div>`;
-  refreshList();
-}
-
-async function init() {
-  STATUSES.forEach(s => $("filter").insertAdjacentHTML("beforeend", `<option>${s}</option>`));
-  const sc = await api("GET", "/scenarios");
-  sc.forEach(s => $("scenario").insertAdjacentHTML("beforeend", `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.title)}</option>`));
-  $("open").onclick = () => run("Incident opened", async () => { const inc = await api("POST", "/incidents", { scenario: $("scenario").value }); current = inc.id; return inc; });
-  $("filter").onchange = refresh;
-  $("expire").onclick = () => run("Approval timeouts checked", () => api("POST", "/approvals/expire"));
-  $("ksBtn").onclick = () => { const on = !window._ks; const r = prompt((on ? "Turn ON" : "Turn OFF") + " the kill switch. Reason:"); if (r) run("Kill switch " + (on ? "on" : "off"), () => api("POST", "/control/kill-switch", { ...who(), on, reason: r })); };
-  $("autoBtn").onclick = () => { const r = prompt(`Set ${$("autoAction").value} to ${$("autoLevel").value}. Reason:`); if (r) run("Autonomy changed", () => api("POST", "/control/autonomy", { ...who(), action: $("autoAction").value, level: $("autoLevel").value, reason: r })); };
-  $("autoAction").onchange = showControl;
   try {
-    const adv = await api("GET", "/advanced/scenarios");
-    adv.forEach(s => $("adv").insertAdjacentHTML("beforeend", `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.title)}</option>`));
-    const ta = await api("GET", "/telemetry/adapters");
-    $("advNote").textContent = "ports: " + Object.entries(ta.ports).map(([k, v]) => `${k}=${v}`).join(", ");
-  } catch (e) { $("advNote").textContent = "advanced fixtures unavailable"; }
-  $("advRun").onclick = () => view("navAdv", () => advanced($("adv").value));
-  $("metaBtn").onclick = () => view("navMeta", metaView);
-  $("sagaList").onclick = () => view("navSaga", sagaList);
-  $("relBtn").onclick = () => view("navRel", releasesView);
-  $("navHome").onclick = home;
-  $("navMeta").onclick = $("metaBtn").onclick;
-  $("navSaga").onclick = $("sagaList").onclick;
-  $("navRel").onclick = $("relBtn").onclick;
-  $("navAdv").onclick = () => view("navAdv", () => advanced($("adv").value));
-  $("navGrafana").href = `http://${location.hostname}:3001/d/chabagan-ops`;
-  try { const r = await api("GET", "/ready"); $("metaNote").textContent = `served by ${r.instance} · ${r.mode}`; } catch (e) { $("metaNote").textContent = "not ready: " + ((e.body || {}).mode || e.message); }
-  home();
-  await refresh();
-  setInterval(health, 5000); health();
-  setInterval(() => { if (!document.hidden) refreshList().catch(() => {}); }, 8000);  // the list stays current on its own
+    const r = await fn();
+    if (label) toast(label, r && r.replayed ? "Duplicate request: the original outcome was returned and nothing was applied twice." : "Done.");
+    await refresh();
+    return r;
+  } catch (e) { toastError(e); await refresh().catch(() => {}); }
 }
-async function health() {
-  try { const h = await api("GET", "/health"); $("health").textContent = `platform ${h.platform} · ${h.reading} reading · ${h.incidents} incidents`; $("health").className = "chip ok"; }
-  catch (e) { $("health").textContent = "platform store unreachable"; $("health").className = "chip bad"; }
+
+/* Click a code value to copy it */
+document.addEventListener("click", (e) => {
+  const c = e.target.closest("code.copyable");
+  if (c) navigator.clipboard?.writeText(c.textContent.trim()).then(() => toast("Copied", c.textContent.trim())).catch(() => {});
+});
+
+/* Theme: remembered choice, otherwise the system setting */
+function setTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  $("themeLabel").textContent = t === "dark" ? "Light" : "Dark";
 }
-async function showControl() {
-  const c = window._control = await api("GET", "/control");
-  window._ks = c.kill_switch;
-  $("ks").textContent = c.kill_switch ? "kill switch ON: every incident at L0" : "kill switch off";
-  $("ks").className = "chip " + (c.kill_switch ? "bad" : "ok");
-  $("ksBtn").textContent = c.kill_switch ? "Release kill switch" : "Kill switch";
-  if (!$("autoAction").options.length) Object.keys(c.autonomy).forEach(a => $("autoAction").insertAdjacentHTML("beforeend", `<option>${esc(a)}</option>`));
-  const a = $("autoAction").value; $("autoNote").textContent = a ? `${a} is at ${c.autonomy[a] || c.default_autonomy}` : "";
+const toggleTheme = () => { const t = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"; localStorage.setItem("chabagan_theme", t); setTheme(t); };
+setTheme(localStorage.getItem("chabagan_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+
+function updateRoleBadge() {
+  const limited = $("role").value === "platform";
+  $("roleCap").className = "cap" + (limited ? " limited" : "");
+  $("roleCap").innerHTML = `<span class="dot"></span>${limited ? "Can read and propose, not approve" : "Can approve and close"}`;
 }
-async function refreshList() {
-  const f = $("filter").value;
-  const list = await api("GET", "/incidents" + (f ? "?status=" + f : ""));
-  const open = list.filter(i => !["RESOLVED", "ESCALATED"].includes(i.status)).length;
-  $("list").innerHTML = (list.length ? `<p class="count">${list.length} shown · ${open} in progress</p>` : "") + (list.slice().reverse().map(i => `
-    <button class="item ${i.id === current ? "active" : ""}" data-id="${esc(i.id)}" title="Open ${esc(i.id)}">
-      <div class="row"><b>${esc(i.id)}</b> <span class="chip">${esc(i.scenario)}</span> ${sevChip(i.severity)} ${statusChip(i.status)}</div>
-      <div class="muted" style="font-size:12px;margin-top:4px">${esc((i.summary || "").slice(0, 110))}</div>
-    </button>`).join("") || `<div class="muted">${f ? "No incident has this status." : "No incidents yet. Pick a scenario above and open one."}</div>`);
-  document.querySelectorAll(".list .item").forEach(b => b.onclick = () => { current = b.dataset.id; nav("navHome"); refresh(); });
+
+/* Modal: askModal({title, fields}) resolves to the field values, or null when cancelled.
+   With readOnlyHtml it only shows content. */
+function askModal({ title, fields = [], submitLabel = "Confirm", submitClass = "", readOnlyHtml = null, wide = false }) {
+  return new Promise((resolve) => {
+    const dlg = $("appModal");
+    dlg.className = wide ? "wide" : "";
+    $("modalTitle").textContent = title;
+    $("modalSubmitBtn").textContent = submitLabel;
+    $("modalSubmitBtn").className = submitClass;
+    $("modalFoot").style.display = readOnlyHtml !== null ? "none" : "flex";
+    $("modalBody").innerHTML = readOnlyHtml !== null ? readOnlyHtml : fields.map(f => `
+      <div class="field">
+        <label for="mf_${esc(f.name)}">${esc(f.label)}${f.required ? " *" : ""}</label>
+        ${f.type === "textarea"
+          ? `<textarea id="mf_${esc(f.name)}" rows="3" placeholder="${esc(f.placeholder || "")}" ${f.required ? "required" : ""}>${esc(f.value || "")}</textarea>`
+          : `<input id="mf_${esc(f.name)}" type="text" value="${esc(f.value || "")}" placeholder="${esc(f.placeholder || "")}" ${f.required ? "required" : ""}>`}
+      </div>`).join("");
+    let settled = false;
+    const finish = (val) => { if (settled) return; settled = true; if (dlg.open) dlg.close(); resolve(val); };
+    dlg.onclose = () => finish(null);
+    $("modalCancelBtn").onclick = () => finish(null);
+    $("modalCloseBtn").onclick = () => finish(null);
+    $("modalForm").onsubmit = (e) => {
+      e.preventDefault();
+      const out = {};
+      for (const f of fields) out[f.name] = $("mf_" + f.name).value.trim();
+      finish(out);
+    };
+    dlg.showModal();
+    if (fields.length) setTimeout(() => $("mf_" + fields[0].name)?.focus(), 30);
+  });
 }
+
+/* ============================================================ 4.2 Router
+   The address bar is the state: #/incidents/INC-003, #/analysis/Q. Back and forward work, links can be shared. */
+const VIEWS = {
+  overview:  { title: "Overview",        sub: "What is happening now and where to start",                       fn: () => overviewView() },
+  incidents: { title: "Incidents",       sub: "Detect, attribute, plan, approve, verify, close",                fn: (a) => incidentsView(a) },
+  analysis:  { title: "Analysis",        sub: "Part II: collect, observe, correlate, attribute, decide, verify", fn: (a) => analysisView(a) },
+  sagas:     { title: "Git sagas",       sub: "Remediation through pull requests, each step compensable",       fn: (a) => sagasView(a) },
+  platform:  { title: "Platform health", sub: "The platform watching itself: its own objective, worker and alerts", fn: () => metaView() },
+  releases:  { title: "Releases",        sub: "Rolling release and rollback of this application",              fn: () => releasesView() },
+  controls:  { title: "Safety controls", sub: "Kill switch, autonomy levels and telemetry paths. Humans only.", fn: () => controlsView() },
+};
+function go(path) { if (location.hash === "#/" + path) route(); else location.hash = "#/" + path; }
+async function route() {
+  const [name, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  S.view = VIEWS[name] ? name : "overview";
+  S.arg = arg ? decodeURIComponent(arg) : null;
+  current = S.view === "incidents" ? S.arg : null;
+  const v = VIEWS[S.view];
+  $("pageTitle").textContent = v.title; $("pageSub").textContent = v.sub;
+  document.title = `${current || v.title} · CHA-BAGAN OPS AI`;
+  document.querySelectorAll("[data-nav]").forEach(b => b.classList.toggle("on", b.dataset.nav === S.view));
+  $("workspace").classList.toggle("with-queue", S.view === "incidents");
+  try { await v.fn(S.arg); } catch (e) { errorPanel(e); }
+}
+/* refresh(): redraw what can have changed after a write */
 async function refresh() {
   await showControl();
   await refreshList();
-  if (current) render(await api("GET", "/incidents/" + current));
+  if (S.view === "incidents" && current) render(await api("GET", "/incidents/" + current));
+  else if (S.view === "controls") await controlsView();
 }
-const statusChip = (s) => `<span class="chip ${s === "RESOLVED" ? "ok" : s === "ESCALATED" ? "bad" : s === "AWAITING_APPROVAL" || s === "NEEDS_REVIEW" ? "warn" : ""}">${esc(s)}</span>`;
-const sevChip = (s) => s ? `<span class="chip ${s === "SEV-1" ? "bad" : s === "SEV-2" ? "warn" : ""}">${esc(s)}</span>` : "";
+
+/* ============================================================ 4.3 Start-up, health, inbox */
+async function init() {
+  STATUSES.forEach(s => $("filter").insertAdjacentHTML("beforeend", `<option value="${s}">${s.replace(/_/g, " ")}</option>`));
+  document.querySelectorAll("[data-nav]").forEach(b => b.onclick = () => go(b.dataset.nav));
+  $("navGrafana").href = `http://${location.hostname}:3001/d/chabagan-ops`;
+  $("filter").onchange = renderIncidentList;
+  $("incSearch").oninput = renderIncidentList;
+  $("role").onchange = updateRoleBadge; updateRoleBadge();
+  $("themeBtn").onclick = toggleTheme;
+  $("newIncident").onclick = launcher;
+  $("finder").onclick = paletteOpen;
+  $("expire").onclick = () => run("Approval timeouts checked", () => api("POST", "/approvals/expire"));
+  document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); paletteOpen(); } });
+  window.addEventListener("hashchange", route);
+
+  /* Reference data. Each is optional: a missing one hides its part of the page, nothing else. */
+  const safe = (p, fallback) => api("GET", p).catch(() => fallback);
+  [S.scenarios, S.adv, S.slo] = await Promise.all([safe("/scenarios", []), safe("/advanced/scenarios", []), safe("/slo", null)]);
+
+  health(); setInterval(health, 5000);
+  await showControl().catch(() => {});
+  await refreshList().catch(() => {});   // the inbox count and the palette need it on every page
+  await route();
+  /* Keep the inbox fresh; redraw the open incident only while it is in a status that moves by itself. */
+  setInterval(async () => {
+    if (document.hidden || $("appModal").open || $("palette").open) return;
+    try {
+      await refreshList();
+      const open = S.list.find(i => i.id === current);
+      if (S.view === "incidents" && open && (TRANSIENT.includes(open.status) || S.tabKey !== open.id + open.status)) render(await api("GET", "/incidents/" + current));
+    } catch { /* the health chip reports an unreachable store */ }
+  }, 6000);
+}
+
+async function health() {
+  try {
+    const h = await api("GET", "/health");
+    $("health").innerHTML = `<span class="dot live"></span>${esc(h.platform)} · ${esc(h.reading)} reading`;
+    $("health").className = "chip ok";
+  } catch {
+    $("health").innerHTML = `<span class="dot"></span>store unreachable`;
+    $("health").className = "chip bad";
+  }
+}
+async function showControl() {
+  const c = S.control = await api("GET", "/control");
+  $("ksBanner").classList.toggle("show", !!c.kill_switch);
+}
+
+async function refreshList() {
+  S.list = await api("GET", "/incidents");
+  renderIncidentList();
+  const active = S.list.filter(i => !CLOSED.includes(i.status)).length;
+  const need = S.list.filter(i => HUMAN.includes(i.status)).length;
+  const n = $("navCount");
+  n.hidden = !active; n.textContent = need || active; n.className = "count" + (need ? " need" : "");
+  n.title = need ? `${need} waiting on a human, ${active} active` : `${active} active`;
+}
+function matchesFilter(i, f) {
+  if (!f) return true;
+  if (f === "@active") return !CLOSED.includes(i.status);
+  if (f === "@human") return HUMAN.includes(i.status);
+  return i.status === f;
+}
+function renderIncidentList() {
+  const f = $("filter").value, q = ($("incSearch").value || "").trim().toLowerCase();
+  const shown = S.list.filter(i => matchesFilter(i, f) && (!q || `${i.id} ${i.scenario} ${i.summary || ""} ${i.severity || ""} ${i.status}`.toLowerCase().includes(q)));
+  $("list").innerHTML = (S.list.length ? `<div class="q-count">${shown.length} of ${S.list.length} incidents</div>` : "") + (shown.slice().reverse().map(i => `
+    <button class="q-item ${i.id === current ? "active" : ""}" data-id="${esc(i.id)}">
+      <div class="q-top"><span class="letter" title="Scenario ${esc(i.scenario)}">${esc(i.scenario)}</span><span class="q-id">${esc(i.id)}</span><span style="margin-left:auto" class="row">${sevChip(i.severity)}</span></div>
+      <div style="margin-top:6px">${statusChip(i.status)}</div>
+      <div class="q-sum">${esc(i.summary || "")}</div>
+    </button>`).join("") || `<div class="empty small">${f || q ? "No incident matches." : "No incidents yet."}</div>`);
+  document.querySelectorAll("#list .q-item").forEach(b => b.onclick = () => go("incidents/" + b.dataset.id));
+}
+
+async function openScenarioId(sid) {
+  const inc = await run("Incident opened", () => api("POST", "/incidents", { scenario: sid }));
+  if (inc) go("incidents/" + inc.id);
+}
+/* New incident: pick one of the Part I scenarios */
+function launcher() {
+  askModal({ title: "Open a new incident", wide: true, readOnlyHtml: `
+    <p class="muted" style="margin-top:0">Pick a scenario. The platform is given its raw telemetry and nothing else: it computes the indicator, looks for a cause and decides what is safe on its own.</p>
+    ${scenarioGrid(S.scenarios, "data-launch", "cols-2")}` });
+  document.querySelectorAll("#modalBody [data-launch]").forEach(b => b.onclick = () => { $("appModal").close(); openScenarioId(b.dataset.launch); });
+}
+/* One scenario card. Lettered scenarios (A to Q) show their letter; named variants show a short tag (V1, V2 ...) and their id. */
+const isVariant = (s) => String(s.id).length > 2;
+const scenarioPick = (s, attr, tag) => {
+  const reqs = (s.requirements || (s.requirement ? [s.requirement] : [])).map(esc);
+  const meta = [isVariant(s) ? `<code>${esc(s.id)}</code>` : "", ...reqs, s.counts ? `${Number(s.counts.request_observations || 0).toLocaleString()} requests` : ""].filter(Boolean).join(" · ");
+  return `<button type="button" class="pick" ${attr}="${esc(s.id)}"><span class="letter lg">${esc(tag || s.id)}</span><span class="pick-text"><b>${esc(s.title)}</b>
+  ${meta ? `<span class="muted">${meta}</span>` : ""}</span></button>`;
+};
+/* A grid of scenario cards, with the named variants in their own group underneath. */
+const scenarioGrid = (items, attr, cols = "cols-auto") => {
+  const main = items.filter(s => !isVariant(s)), variants = items.filter(isVariant);
+  return `${main.length ? `<div class="grid ${cols}" style="margin:0">${main.map(s => scenarioPick(s, attr)).join("")}</div>` : ""}
+  ${variants.length ? `<h4>Variants</h4><div class="grid cols-auto wide-picks" style="margin:0">${variants.map((s, i) => scenarioPick(s, attr, "V" + (i + 1))).join("")}</div>` : ""}`;
+};
+
+/* Command palette (Ctrl K): every view, scenario and incident, by typing */
+function paletteItems() {
+  return [
+    ...Object.entries(VIEWS).map(([id, v]) => ({ label: v.title, hint: "View", run: () => go(id) })),
+    ...S.scenarios.map(s => ({ label: `Open incident from scenario ${s.id}: ${s.title}`, hint: "Part I", run: () => openScenarioId(s.id) })),
+    ...S.adv.map(s => ({ label: `Analyse scenario ${s.id}: ${s.title}`, hint: "Part II", run: () => go("analysis/" + encodeURIComponent(s.id)) })),
+    ...S.list.slice().reverse().map(i => ({ label: `${i.id} · ${i.status.replace(/_/g, " ")} · ${i.summary || ""}`, hint: "Incident", run: () => go("incidents/" + i.id) })),
+    { label: "Switch light / dark theme", hint: "Action", run: toggleTheme },
+    { label: "Expire timed-out approvals", hint: "Action", run: () => $("expire").click() },
+  ];
+}
+function paletteOpen() {
+  const dlg = $("palette"), input = $("palInput");
+  if (dlg.open) return;
+  const all = paletteItems(); let shown = [], sel = 0;
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    shown = all.filter(x => !q || q.split(/\s+/).every(w => (x.label + " " + x.hint).toLowerCase().includes(w))).slice(0, 40);
+    sel = Math.min(sel, Math.max(shown.length - 1, 0));
+    $("palList").innerHTML = shown.map((x, n) => `<div class="pal-item ${n === sel ? "sel" : ""}" data-n="${n}" role="option">${esc(x.label.slice(0, 110))}<span class="hint">${esc(x.hint)}</span></div>`).join("") || `<div class="empty small">Nothing matches.</div>`;
+    $("palList").querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  };
+  const pick = (n) => { const x = shown[n]; dlg.close(); if (x) x.run(); };
+  input.value = ""; input.oninput = () => { sel = 0; draw(); };
+  input.onkeydown = (e) => {
+    if (e.key === "ArrowDown") { sel = Math.min(sel + 1, shown.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === "Enter") { e.preventDefault(); pick(sel); }
+  };
+  $("palList").onclick = (e) => { const it = e.target.closest(".pal-item"); if (it) pick(+it.dataset.n); };
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  draw(); dlg.showModal(); input.focus();
+}
+
+/* ============================================================ 4.4 Shared drawings */
+function ring(value, max, tone, label) {
+  const r = 22, c = 2 * Math.PI * r, frac = value == null ? 0 : Math.max(0, Math.min(1, value / max));
+  return `<svg width="58" height="58" viewBox="0 0 58 58" role="img" aria-label="${esc(label)}">
+    <circle cx="29" cy="29" r="${r}" fill="none" stroke="var(--sunken)" stroke-width="6"/>
+    <circle cx="29" cy="29" r="${r}" fill="none" stroke="var(--${tone})" stroke-width="6" stroke-dasharray="${(frac * c).toFixed(1)} ${c.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 29 29)"/>
+  </svg>`;
+}
+/* The service mesh. Services named in `affected` or in the blamed object are drawn in red. */
+function meshSvg(affected = [], blamedObj = "") {
+  const hit = (name) => affected.includes(name) || String(blamedObj).includes(name);
+  const node = (x, y, w, h, id, sub, offEdge = false) => {
+    const isHit = hit(id);
+    return `<g><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${isHit ? "var(--bad-soft)" : offEdge ? "var(--sunken)" : "var(--surface)"}" stroke="${isHit ? "var(--bad)" : offEdge ? "var(--line-2)" : "var(--ok)"}" stroke-width="${isHit ? 2 : 1.4}" ${offEdge ? 'stroke-dasharray="4 3"' : ""}/>
+      <text x="${x + w / 2}" y="${y + 18}" text-anchor="middle" font-size="11" font-weight="700" fill="${isHit ? "var(--bad)" : "var(--ink)"}">${esc(id)}</text>
+      <text x="${x + w / 2}" y="${y + 31}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${esc(sub)}</text></g>`;
+  };
+  const edge = (x1, y1, x2, y2, hot = false, dashed = false) =>
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${hot ? "var(--bad)" : "var(--line-2)"}" stroke-width="${hot ? 2.2 : 1.4}" ${dashed ? 'stroke-dasharray="4 3"' : ""} marker-end="url(#${hot ? "mHot" : "mNorm"})"/>`;
+  return `<div class="mesh"><svg width="690" height="175" viewBox="0 0 690 175" role="img" aria-label="Service topology">
+    <defs>
+      <marker id="mNorm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--line-2)"/></marker>
+      <marker id="mHot" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="var(--bad)"/></marker>
+    </defs>
+    ${edge(130, 66, 178, 66, hit("payments-api"))}
+    ${edge(314, 58, 368, 28, hit("ledger-service"))}
+    ${edge(314, 66, 368, 66, hit("kyc-service"))}
+    ${edge(314, 74, 368, 108, hit("fx-rates-service"))}
+    ${edge(314, 82, 530, 148, false, true)}
+    ${node(10, 44, 120, 44, "gateway-edge", "SLI measured here")}
+    ${node(180, 44, 134, 44, "payments-api", "caller · edge path")}
+    ${node(370, 6, 142, 42, "ledger-service", "DestinationRule pool")}
+    ${node(370, 52, 142, 42, "kyc-service", "risk / auth")}
+    ${node(370, 98, 142, 42, "fx-rates-service", "live rates (edge)")}
+    ${node(532, 126, 148, 42, "fx-rates-cache", "off the edge path", true)}
+    ${node(532, 6, 148, 42, "settlement-service", "batch · off edge", true)}
+    ${node(532, 56, 148, 42, "notification-service", "async · off edge", true)}
+  </svg></div>
+  <div class="legend"><span><i></i>on the user path</span><span><i style="border-style:dashed;border-color:var(--line-2)"></i>off the user path, not counted</span><span><i style="border-color:var(--bad);background:var(--bad-soft)"></i>affected or blamed</span></div>`;
+}
+
+/* ============================================================ 4.5 Overview */
+async function overviewView() {
+  await refreshList();
+  const L = S.list, count = (fn) => L.filter(fn).length, slo = S.slo;
+  const stat = (label, n, sub, tone, filter) => `<button class="tile ${n ? tone : ""}" onclick="filterTo('${filter}')"><div><div class="tile-label">${label}</div><div class="tile-val">${n}</div><div class="tile-sub">${sub}</div></div></button>`;
+  page(`
+  <div class="hero">
+    <div>
+      <h2>${L.length ? "Welcome back." : "Start with one scenario."}</h2>
+      <p>The platform reads raw telemetry, separates real user impact from noise, names the change that caused it or says it cannot, and acts only inside guardrails a human controls.</p>
+    </div>
+    <div class="row"><button class="lead" onclick="launcher()">${icon("plus")}New incident</button><button class="lead ghost" onclick="go('analysis')">Run an analysis</button></div>
+  </div>
+
+  <div class="grid cols-4">
+    ${stat("Active", count(i => !CLOSED.includes(i.status)), "not resolved or escalated", "info", "@active")}
+    ${stat("Waiting on a human", count(i => HUMAN.includes(i.status)), "approval or review needed", "warn", "@human")}
+    ${stat("Resolved", count(i => i.status === "RESOLVED"), "recovery verified, closed", "ok", "RESOLVED")}
+    ${stat("Escalated", count(i => i.status === "ESCALATED"), "handed to a person, with evidence", "bad", "ESCALATED")}
+  </div>
+
+  ${card("How an incident moves", `<div class="steps4">
+      <div><b><span class="n">1</span>Open</b><span class="muted small">Replay a scenario. The indicator is computed at the edge, twice, from requests and from metrics.</span></div>
+      <div><b><span class="n">2</span>Read the evidence</b><span class="muted small">Which change, which field, which commit, and what was ruled out. Confirm it or correct it.</span></div>
+      <div><b><span class="n">3</span>Plan and approve</b><span class="muted small">The least invasive step is proposed and checked by every guard. Held steps need a named approver.</span></div>
+      <div><b><span class="n">4</span>Verify and close</b><span class="muted small">An executed action is not a recovery. The indicator has to return to target before closing.</span></div>
+    </div>`)}
+
+  ${L.length ? card("Latest incidents", `<div class="scroll"><table><tr><th>Incident</th><th>Scenario</th><th>Severity</th><th>Status</th><th>Summary</th></tr>
+    ${L.slice().reverse().slice(0, 6).map(i => `<tr class="click" onclick="go('incidents/${esc(i.id)}')"><td><b>${esc(i.id)}</b></td><td><span class="letter">${esc(i.scenario)}</span></td><td>${sevChip(i.severity)}</td><td>${statusChip(i.status)}</td><td class="muted">${esc((i.summary || "").slice(0, 120))}</td></tr>`).join("")}</table></div>`,
+    { right: `<button class="ghost sm" onclick="go('incidents')">All incidents</button>` }) : ""}
+
+  ${S.scenarios.length ? card("Part I scenarios", scenarioGrid(S.scenarios, "data-open"), { req: "A–H", right: `<span class="muted small">opens an incident</span>` }) : ""}
+  ${S.adv.length ? card("Part II scenarios", scenarioGrid(S.adv, "data-adv"), { req: "I–Q and variants", right: `<span class="muted small">runs the full analysis chain</span>` }) : ""}
+
+  ${card("Service topology", meshSvg([], ""))}
+  <div id="sloMount"></div>`);
+
+  document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openScenarioId(b.dataset.open));
+  document.querySelectorAll("[data-adv]").forEach(b => b.onclick = () => go("analysis/" + encodeURIComponent(b.dataset.adv)));
+
+  if (!slo) return;
+  const svcs = await api("GET", "/services?scenario=A").catch(() => []);
+  if (!$("sloMount")) return;
+  const names = (xs) => xs.map(s => `<code>${esc(s.id)}</code>`).join(" ") || "-";
+  $("sloMount").innerHTML = card("Configured objective", `
+    <div class="grid cols-4">
+      ${tile("Service", slo.service, `measured at <code>${esc(slo.measured_at)}</code>`, "info")}
+      ${tile("Objective", (slo.objective * 100).toFixed(2) + "%", `${esc(slo.window_days)}-day rolling window`, "ok")}
+      ${tile("Exclusions on", `${slo.exclusions.filter(e => e.enabled).length} / ${slo.exclusions.length}`, "requests that are not user impact")}
+      ${tile("Burn tiers", String(slo.burn_rate_ladder.length), "long and short window, both must fire")}
+    </div>
+    <div class="kv"><div>On the user path</div><div>${names(svcs.filter(s => s.edge_path))}</div><div>Off the user path</div><div>${names(svcs.filter(s => !s.edge_path))}</div></div>`,
+    { req: "R1", right: `<a class="chip info" href="/slo/export?format=prometheus" target="_blank" rel="noopener">Prometheus rules</a><a class="chip violet" href="/slo/export?format=openslo" target="_blank" rel="noopener">OpenSLO</a>` });
+}
+function filterTo(f) { $("filter").value = f; go("incidents"); }
+
+/* ============================================================ 4.6 Incidents */
+async function incidentsView(id) {
+  await refreshList();
+  if (id) return render(await api("GET", "/incidents/" + encodeURIComponent(id)));
+  page(`<div class="card"><div class="empty"><b>${S.list.length ? "Pick an incident from the inbox" : "No incidents yet"}</b>${S.list.length ? "Everything the platform found, decided and did is one click away." : "Open one from a scenario to see the whole path from detection to closure."}<br><button onclick="launcher()">${icon("plus")}New incident</button></div></div>`);
+}
+
+const NEXT = {
+  DETECTED: ["", "Detected", "Computing the user-visible indicator and correlating telemetry."],
+  ATTRIBUTING: ["", "Attributing", "Correlating changes, logs, traces and metrics."],
+  ATTRIBUTED: ["", "Confirm the attribution, then propose a plan", "Check the blamed object, field and commit, and what was ruled out. Confirm it if it is right, or let the agent run."],
+  NEEDS_REVIEW: ["warn", "A human review is needed", "The evidence was not enough, or a step was rejected. Read what is missing, then confirm or supply the cause."],
+  PLANNING: ["", "Propose a remediation plan", "The least invasive step is proposed and checked by every safety guard."],
+  AWAITING_APPROVAL: ["warn", "A named human must approve", "A guard is holding this step. Your role must be sre-oncall or incident-commander to approve, reject or escalate."],
+  EXECUTING: ["", "Queued for the worker", "The action runs in the background worker, protected by its idempotency key. This page updates by itself."],
+  VERIFYING: ["", "Verify that the indicator recovered", "The action was applied. That is not a recovery yet: verify the indicator is back on target before closing."],
+  RESOLVED: ["ok", "Resolved", "Recovery was verified and a human closed the incident. The error budget it consumed is on record."],
+  ESCALATED: ["bad", "Escalated to a human", "Automatic handling stopped with the full evidence bundle. It will not retry by itself."],
+};
+const defaultTab = (st) => ["PLANNING","AWAITING_APPROVAL","EXECUTING","VERIFYING","RESOLVED"].includes(st) ? "plan" : "evidence";
+
+/* In EXECUTING, the key of the step that is cleared to run but not yet submitted; null once it is queued. */
+function toExecute(inc) {
+  if (inc.status !== "EXECUTING") return null;
+  const h = inc.history, at = h.map(e => e.to).lastIndexOf("EXECUTING");
+  if (h.slice(at).some(e => e.type === "action_queued" || e.type === "action_executed")) return null;
+  const step = ((inc.plan || {}).steps || []).find(s => s.action !== "escalate");
+  return ((h[at] || {}).data || {}).idempotency_key || (step && step.idempotency_key) || null;
+}
+
+function stepper(inc) {
+  const st = inc.status, visited = (s) => inc.history.some(h => h.to === s);
+  const off = ["NEEDS_REVIEW","ESCALATED"].filter(s => s === st || visited(s));
+  return `<div class="stepper" aria-label="Lifecycle">${PATH.map((s, n) => {
+      const cls = s === st ? "on" : visited(s) ? "done" : "";
+      return `<div class="stp ${cls}"><i>${cls === "done" ? "✓" : n + 1}</i>${s.replace(/_/g, " ")}</div>`;
+    }).join("")}</div>
+    ${off.length ? `<div class="row small" style="margin-top:6px">${off.map(s => s === st ? chip("now: " + s.replace(/_/g, " "), statusTone(s)) : `<span class="muted">passed through ${s.replace(/_/g, " ").toLowerCase()}</span>`).join(" ")}</div>` : ""}`;
+}
 
 function render(inc) {
-  const d = $("detail"); const ind = inc.indicator || {}; const a = inc.attribution || {}; const plan = inc.plan || {};
+  const ind = inc.indicator || {}, a = inc.attribution || {}, plan = inc.plan || {}, st = inc.status;
   const pending = [...inc.history].reverse().find(h => h.type === "approval_requested");
-  const st = inc.status;
-  d.innerHTML = `
-  <div class="panel">
-    <div class="row"><h2 style="margin:0">${esc(inc.id)} · scenario ${esc(inc.scenario)}</h2> ${sevChip(inc.severity)} ${statusChip(st)}</div>
-    <div class="lifecycle" aria-label="Lifecycle">${STATUSES.map(s => `<span class="${s === st ? (s === "ESCALATED" ? "esc" : "on") : (inc.history.some(h => h.to === s) ? "done" : "")}">${s.replace(/_/g, " ")}</span>`).join("")}</div>
-    ${nextStep(st)}
-    <p class="muted" style="margin:6px 0 10px">${esc(inc.severity_reason)}</p>
-    <div class="row" id="actions"></div>
+  const objective = (S.slo && S.slo.objective) || 0.999;
+  const reqSli = ind.requests_path ? ind.requests_path.sli : null;
+  const burnTop = ind.burn ? Math.max(...ind.burn.tiers.map(t => t.short || 0), 0) : null;
+  const budget = ind.budget ? ind.budget.consumed_fraction : null;
+  const paging = !!(ind.burn && ind.burn.pages), sliBad = reqSli != null && reqSli < objective;
+  const todo = toExecute(inc);
+  const n = todo ? ["warn", "Execute the cleared step", "The step is cleared to run but has not been submitted. Press Execute: it is queued for the worker and applied once, however often it is sent."]
+    : st === "VERIFYING" && inc.verification ? ["ok", "Recovery verified. Close the incident", "The indicator was seen back on target. Closing records who closed it and the error budget it consumed."]
+    : (NEXT[st] || ["", st, ""]);
+
+  /* Pick the tab: a forced one, else the natural tab for a new status, else leave the operator where they are. */
+  const key = inc.id + st;
+  if (S.forceTab) { S.tab = S.forceTab; S.forceTab = null; }
+  else if (S.tabKey !== key) S.tab = defaultTab(st);
+  S.tabKey = key;
+  const same = !!$("detail").querySelector(`[data-incident="${inc.id}"]`), keepScroll = same ? $("detail").scrollTop : 0;
+  const tabBtn = (id, label) => `<button data-tab="${id}" class="${S.tab === id ? "on" : ""}" onclick="setTab('${id}')">${label}</button>`;
+  const pane = (id, html) => `<div data-pane="${id}" ${S.tab === id ? "" : "hidden"}>${html}</div>`;
+
+  page(`
+  <section class="card" data-incident="${esc(inc.id)}">
+    <div class="card-b">
+      <div class="head">
+        <span class="letter lg" title="Scenario ${esc(inc.scenario)}">${esc(inc.scenario)}</span>
+        <div class="grow"><div class="row"><span class="title">${esc(inc.id)}</span>${sevChip(inc.severity)} ${statusChip(st)}</div>
+          <div class="muted small">${esc(inc.severity_reason)}</div></div>
+        <button class="ghost sm" onclick="viewPir('/incidents/${esc(inc.id)}/pir', 'Post-incident review · ${esc(inc.id)}')">Post-incident review</button>
+      </div>
+      ${stepper(inc)}
+      <div class="next ${n[0]}"><div class="say"><b>${esc(n[1])}</b><span class="t">${esc(n[2])}</span></div><div class="dock" id="actions"></div></div>
+      <div class="dock small" id="agentDock"></div>
+    </div>
+  </section>
+
+  <div class="grid cols-4">
+    ${tile("User-visible indicator", pct(reqSli), `at detection · objective ${pct(objective)}`, sliBad ? "bad" : "ok", ring(reqSli, 1, sliBad ? "bad" : "ok", "Indicator"))}
+    ${tile("Peak burn rate", burnTop != null ? burnTop.toFixed(1) + "×" : "n/a", paging ? "paging at tier " + esc(ind.burn.highest_tier) : "below the page threshold", paging ? "bad" : "ok", ring(Math.min(burnTop || 0, 14.4), 14.4, paging ? "bad" : "ok", "Burn rate against tier 1"))}
+    ${tile("Error budget consumed", pct(budget, 2), ind.budget ? `${ind.budget.failures_charged} of ${Math.round(ind.budget.allowed_failures)} allowed failures<div class="bar ${budget > 0.01 ? "warn" : ""}"><i style="width:${budget != null ? Math.min(100, Math.max(2, budget * 100)) : 0}%"></i></div>` : "", budget != null && budget > 0.01 ? "warn" : "info")}
+    ${tile("Attribution", inc.attribution_confirmed ? "Confirmed" : (a.object ? "Proposed" : "Not attributed"), a.object ? esc(a.object) : "needs an operator", inc.attribution_confirmed ? "ok" : "warn")}
   </div>
-  <div class="grid2">
-    <div class="panel"><h2>Indicator, measured at the edge <span class="tag">R1</span></h2>${indicator(ind)}</div>
-    <div class="panel"><h2>Attribution <span class="tag">R2</span> ${inc.attribution_confirmed ? '<span class="chip ok">confirmed</span>' : '<span class="chip warn">not confirmed</span>'}</h2>${attribution(a)}</div>
+
+  <div class="tabs" role="tablist">
+    ${tabBtn("evidence", "Evidence")}${tabBtn("plan", "Plan and safety")}${tabBtn("agent", `Agent and audit (${inc.history.length})`)}${tabBtn("raw", "Raw telemetry")}
   </div>
-  <div class="grid2">
-    <div class="panel"><h2>Blast radius and severity <span class="tag">R3</span></h2>${blast(inc.blast_radius)}</div>
-    <div class="panel"><h2>Verification and closure <span class="tag">R6</span></h2>${verification(inc)}</div>
-  </div>
-  <div class="panel"><h2>Remediation plan <span class="tag">R4 · R5</span> ${esc(plan.plan_id || "")} ${plan.outcome ? `<span class="chip">${esc(plan.outcome)}</span>` : ""}</h2>${planView(plan, st, pending)}</div>
-  ${inc.escalations.length ? `<div class="panel"><h2>Escalations (evidence bundle)</h2>${inc.escalations.map(e => `<div class="step"><b>${esc(e.reason)}</b><details><summary>evidence bundle</summary><pre style="white-space:pre-wrap"><code>${esc(JSON.stringify(e, null, 2))}</code></pre></details></div>`).join("")}</div>` : ""}
-  <div class="panel"><h2>Agent trajectory <span class="tag">R15</span></h2><div id="traj" class="muted">loading…</div></div>
-  <div class="panel"><h2>Decision history <span class="tag">${inc.history.length} events</span></h2>${historyView(inc.history)}</div>`;
-  trajectory(inc.id);
+
+  ${pane("evidence", `
+    <div class="grid cols-2">
+      ${card("Indicator, measured at the edge", indicator(ind), { req: "R1" })}
+      ${card("Attribution", attribution(a), { req: "R2", right: inc.attribution_confirmed ? chip("confirmed", "ok") : chip("not confirmed", "warn") })}
+    </div>
+    <div class="grid cols-2">
+      ${card("Blast radius and retries", blast(inc.blast_radius), { req: "R3" })}
+      ${card("Where it sits in the mesh", meshSvg((inc.blast_radius && inc.blast_radius.services) || [], a.object || ""))}
+    </div>`)}
+
+  ${pane("plan", `
+    ${card("Remediation plan", planView(plan, st), { req: "R4 · R5", right: `${plan.plan_id ? `<code>${esc(plan.plan_id)}</code>` : ""}${plan.outcome ? chip(plan.outcome) : ""}` })}
+    ${card("Verification and closure", verification(inc), { req: "R6" })}
+    ${inc.escalations.length ? card("Escalation evidence", inc.escalations.map(e => `<div class="block"><b>${esc(e.reason)}</b><details style="margin-top:6px"><summary>Full evidence bundle</summary><pre><code>${esc(JSON.stringify(e, null, 2))}</code></pre></details></div>`).join("")) : ""}`)}
+
+  ${pane("agent", `
+    ${card("Agent trajectory", `<div id="traj" class="muted">Loading…</div>`, { req: "R15 · R16" })}
+    ${card("Decision history", historyView(inc.history), { right: chip(inc.history.length + " events") })}`)}
+
+  ${pane("raw", card("Scenario telemetry and configuration revisions", `<div id="rawInspector" class="muted" data-scenario="${esc(inc.scenario)}">Loading…</div>`))}`, same);
+
+  $("detail").scrollTop = keepScroll;
   actions(inc, pending);
+  trajectory(inc.id);
+  if (S.tab === "raw") loadRawInspector(inc.scenario);
+  renderIncidentList();
 }
+
+function setTab(tab) {
+  S.tab = tab;
+  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  document.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== tab);
+  const raw = $("rawInspector");
+  if (tab === "raw" && raw && !raw.dataset.loaded) loadRawInspector(raw.dataset.scenario);
+}
+
 function indicator(i) {
-  if (!i.requests_path) return "";
-  const r = i.requests_path, m = i.metrics_path;
-  return `<table><tr><th>path</th><th>raw failures</th><th>user-visible</th><th>SLI</th></tr>
-    <tr><td>requests</td><td class="num">${r.raw[0]} / ${r.raw[1]}</td><td class="num">${r.user_visible[0]} / ${r.user_visible[1]}</td><td class="num">${pct(r.sli)}</td></tr>
-    <tr><td>edge metrics</td><td class="num">${m.raw[0]} / ${m.raw[1]}</td><td class="num">${m.user_visible[0]} / ${m.user_visible[1]}</td><td class="num">${pct(m.sli)}</td></tr></table>
-    <p class="muted">${i.paths_agree ? "paths agree" : "paths DISAGREE"} — ${esc(i.paths_detail)}</p>
-    <table><tr><th>exclusion rule</th><th>removed requests</th><th>removed failures</th></tr>
-    ${i.exclusions.map(e => `<tr><td>${e.enabled ? "" : "(off) "}${esc(e.rule)}</td><td class="num">${e.removed_requests}</td><td class="num">${e.removed_failures}</td></tr>`).join("")}</table>
-    <table style="margin-top:8px"><tr><th>tier</th><th>long</th><th>short</th><th>threshold</th><th></th></tr>
-    ${i.burn.tiers.map(t => `<tr><td>${t.tier}</td><td class="num">${t.long?.toFixed(2)}x</td><td class="num">${t.short?.toFixed(2)}x</td><td class="num">${t.factor}x</td><td>${t.fires ? '<span class="chip bad">fires</span>' : ""}</td></tr>`).join("")}</table>
-    <p class="muted">${i.burn.pages ? "PAGE at tier " + i.burn.highest_tier : "no page"} · long-window fill: ${esc(i.burn.fill_policy)} · budget charged ${i.budget.failures_charged} of ${Math.round(i.budget.allowed_failures)} (${pct(i.budget.consumed_fraction)})</p>`;
+  if (!i.requests_path) return `<p class="muted">Not computed yet.</p>`;
+  const r = i.requests_path, m = i.metrics_path, maxRaw = Math.max(r.raw[1] || 1, 1);
+  return `<div class="scroll"><table><tr><th>Path</th><th class="num">Raw failures</th><th class="num">User-visible</th><th class="num">Indicator</th></tr>
+    <tr><td>Requests</td><td class="num">${r.raw[0]} / ${r.raw[1]}</td><td class="num">${r.user_visible[0]} / ${r.user_visible[1]}</td><td class="num"><b>${pct(r.sli)}</b></td></tr>
+    <tr><td>Edge metrics</td><td class="num">${m.raw[0]} / ${m.raw[1]}</td><td class="num">${m.user_visible[0]} / ${m.user_visible[1]}</td><td class="num"><b>${pct(m.sli)}</b></td></tr></table></div>
+    <p class="small">${chip(i.paths_agree ? "the two paths agree" : "the two paths DISAGREE", i.paths_agree ? "ok" : "bad")} <span class="muted">${esc(i.paths_detail)}</span></p>
+    <h4>Excluded from the indicator</h4>
+    <div class="scroll"><table><tr><th>Rule</th><th style="width:30%">Share of traffic</th><th class="num">Requests</th><th class="num">Failures</th></tr>
+    ${i.exclusions.map(e => `<tr><td>${e.enabled ? "" : `<span class="muted">(off)</span> `}<code>${esc(e.rule)}</code></td><td><div class="bar warn" style="margin-top:6px"><i style="width:${Math.round((e.removed_requests / maxRaw) * 100)}%"></i></div></td><td class="num">${e.removed_requests}</td><td class="num">${e.removed_failures}</td></tr>`).join("")}</table></div>
+    <h4>Burn-rate ladder</h4>
+    <div class="scroll"><table><tr><th>Tier</th><th class="num">Long window</th><th class="num">Short window</th><th class="num">Threshold</th><th>Verdict</th></tr>
+    ${i.burn.tiers.map(t => `<tr><td>Tier ${t.tier}</td><td class="num">${t.long?.toFixed(2) ?? "n/a"}×</td><td class="num">${t.short?.toFixed(2) ?? "n/a"}×</td><td class="num">${t.factor}×</td><td>${t.fires ? chip("fires", "bad") : chip("quiet", "ok")}</td></tr>`).join("")}</table></div>
+    <p class="muted small">Long-window fill policy: <code>${esc(i.burn.fill_policy)}</code></p>`;
 }
+
 function attribution(a) {
-  const ev = a.evidence || {};
+  const ev = a.evidence || {}, ids = (xs) => (xs || []).map(x => `<code class="copyable">${esc(x)}</code>`).join(" ") || "-";
   return `<p><b>${esc(a.summary)}</b></p>
     <div class="kv">
-      ${a.object ? `<div>object / field</div><div><code>${esc(a.object)}</code> <code>${esc(a.field)}</code></div><div>change</div><div>${esc(a.previous_value)} → ${esc(a.current_value)} (${esc(a.change_event)}) by ${esc(a.author)}</div>` : ""}
-      ${a.mechanism ? `<div>mechanism</div><div>${esc(a.mechanism)} [${esc(a.flag)}]</div>` : ""}
-      ${a.distinguishing_metric ? `<div>distinguishing metric</div><div>${esc(a.distinguishing_metric)}${a.leading_indicator ? " · leading: " + esc(a.leading_indicator) : ""}</div>` : ""}
-      ${a.workload ? `<div>workload</div><div>${esc(a.workload)}</div>` : ""}
-      ${a.amplifier ? `<div>amplifier (not cause)</div><div>${esc(a.amplifier)}</div>` : ""}
-      <div>evidence</div><div>metrics ${esc((ev.metrics || []).join(", ") || "-")}<br>logs ${esc((ev.logs || []).join(", ") || "-")}<br>spans ${esc((ev.spans || []).join(", ") || "-")}</div>
+      ${a.object ? `<div>Object and field</div><div><code class="copyable">${esc(a.object)}</code><br><code class="copyable">${esc(a.field)}</code></div>
+        <div>Change</div><div><span class="diff"><span class="was">${esc(a.previous_value)}</span>→<span class="now">${esc(a.current_value)}</span></span> <code class="copyable">${esc(a.change_event)}</code> by <b>${esc(a.author)}</b></div>` : ""}
+      ${a.mechanism ? `<div>Mechanism</div><div>${esc(a.mechanism)} ${chip(a.flag, "violet")}</div>` : ""}
+      ${a.distinguishing_metric ? `<div>Telling metric</div><div><code>${esc(a.distinguishing_metric)}</code>${a.leading_indicator ? `<br><span class="muted small">leading: <code>${esc(a.leading_indicator)}</code></span>` : ""}</div>` : ""}
+      ${a.workload ? `<div>Workload</div><div><code>${esc(a.workload)}</code></div>` : ""}
+      ${a.amplifier ? `<div>Amplifier</div><div>${esc(a.amplifier)}</div>` : ""}
+      <div>Evidence</div><div><div>metrics ${ids(ev.metrics)}</div><div>logs ${ids(ev.logs)}</div><div>spans ${ids(ev.spans)}</div></div>
     </div>
-    ${list("ruled out", a.ruled_out)}${list("unresolved", (a.unresolved || []).concat(a.missing_evidence || []))}`;
+    ${list("Ruled out", a.ruled_out)}${list("Missing or unresolved", (a.unresolved || []).concat(a.missing_evidence || []))}`;
 }
-const list = (t, xs) => xs && xs.length ? `<p class="muted" style="margin:8px 0 2px">${t}</p><ul style="margin:0;padding-left:18px">${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+
 function blast(b) {
-  if (!b) return "";
-  const amp = b.amplification || {};
-  return `<div class="kv"><div>services</div><div>${esc(b.services.join(", ") || "-")}</div>
-    <div>pods</div><div>${esc(b.pods.join(", ") || "-")}</div>
-    <div>user-visible</div><div>${b.user_visible[0]} / ${b.user_visible[1]}</div>
-    <div>excluded but real</div><div>${esc(JSON.stringify(b.excluded_failures))}</div>
-    <div>amplification</div><div>attempts per failed request ${amp.attempts_per_failed_request ?? "n/a"}, load ${amp.load_amplification ? amp.load_amplification.toFixed(2) + "x" : "n/a"}</div></div>`;
+  if (!b) return `<p class="muted">Not assessed yet.</p>`;
+  const amp = b.amplification || {}, codes = (xs) => (xs || []).map(s => `<code>${esc(s)}</code>`).join(" ") || "-";
+  return `<div class="kv">
+    <div>Services</div><div>${codes(b.services)}</div>
+    <div>Pods</div><div>${codes(b.pods)}</div>
+    <div>User-visible</div><div><b>${b.user_visible[0]}</b> failed of ${b.user_visible[1]}</div>
+    <div>Excluded failures</div><div><code>${esc(JSON.stringify(b.excluded_failures))}</code></div>
+    <div>Retry amplification</div><div>attempts per failed request <b>${amp.attempts_per_failed_request ?? "n/a"}</b> · load <b>${amp.load_amplification ? amp.load_amplification.toFixed(2) + "×" : "n/a"}</b></div>
+  </div>`;
 }
+
 function verification(inc) {
   const v = inc.verification, c = inc.closure;
-  let html = v ? `<div class="kv"><div>SLI before → after</div><div>${pct(v.sli_before)} → ${pct(v.sli_after)} (objective ${pct(v.objective, 1)})</div>
-    <div>hold period</div><div>${v.hold_seconds}s ${v.simulated ? '<span class="chip">simulated cluster</span>' : ""}</div>
-    <div>error budget consumed</div><div>${pct(v.budget_consumed)} (${v.failures_charged} failures)</div></div>` : `<p class="muted">No verified recovery recorded. Closure is refused until the indicator is observed back at its objective.</p>`;
-  if (c) html += `<p><span class="chip ok">closed by ${esc(c.closed_by)}</span> budget consumed ${pct(c.budget_consumed)}</p>`;
-  if (inc.previous_closures.length) html += `<p class="muted">${inc.previous_closures.length} earlier closure(s) preserved</p>`;
+  let html = v ? `<div class="kv">
+    <div>Indicator</div><div><span class="diff heal"><span class="was">${pct(v.sli_before)}</span>→<span class="now">${pct(v.sli_after)}</span></span> <span class="muted">target ${pct(v.objective, 1)}</span></div>
+    <div>Hold period</div><div>${v.hold_seconds}s ${v.simulated ? chip("simulated cluster") : ""}</div>
+    <div>Budget consumed</div><div><b>${pct(v.budget_consumed)}</b> (${v.failures_charged} failures)</div>
+  </div>` : `<div class="next warn" style="margin:0"><div class="say"><b>Not verified yet</b><span class="t">Closing is refused (409) until the indicator is seen back on target.</span></div></div>`;
+  if (c) html += `<p>${chip("closed by " + c.closed_by, "ok")} <span class="muted small">budget consumed ${pct(c.budget_consumed)}</span></p>`;
+  if (inc.previous_closures.length) html += `<p class="muted small">${inc.previous_closures.length} earlier closure(s) kept in the history</p>`;
   return html;
 }
-function planView(plan, st, pending) {
-  if (!plan.steps) return `<p class="muted">No plan yet.</p>`;
-  return (plan.skipped || []).map(s => `<p class="muted">skipped: ${esc(s)}</p>`).join("") + plan.steps.map(s => `
-    <div class="step">
-      <div class="row"><b>${s.order}. ${esc(s.action)}</b> <span class="chip">${esc(s.ladder_level)}</span>
-        <span class="chip ${s.verdict === "pass" ? "ok" : s.verdict === "refuse" ? "bad" : "warn"}">${esc(s.verdict)}</span>
-        <span class="muted">${esc(s.target)} ${s.field ? "· " + esc(s.field) + " → " + esc(s.to_value) : ""}</span></div>
-      <div class="muted" style="font-size:12px">${esc(s.idempotency)} · ${s.reversible ? "reversible" : "irreversible"} (${esc(s.reversibility)}) · blast radius ${esc(s.blast_radius)} · via ${esc(s.via)} · key <code>${esc(s.idempotency_key)}</code></div>
-      <ul class="guards">${s.guards.filter(g => g.verdict !== "pass" || g.evidence.length).map(g => `<li><b>${esc(g.guard)}</b> ${esc(g.verdict)}: ${esc(g.reason)}${g.evidence.length ? ` <span class="muted">[${esc(g.evidence.join(", "))}]</span>` : ""}</li>`).join("")}</ul>
-      ${s.action !== "escalate" ? `<div class="row" style="margin-top:6px">
-        <button class="ghost" data-exec="${esc(s.idempotency_key)}">Execute</button>
-        <button class="ghost" data-dry="${esc(s.idempotency_key)}">Dry run</button>
-        ${s.field && (st === "PLANNING" || st === "AWAITING_APPROVAL") ? `<button class="ghost" data-edit="${esc(s.idempotency_key)}">Edit value…</button>` : ""}</div>` : ""}
-      ${s.edited_from ? `<p class="muted" style="margin:6px 0 0">edited from ${esc(s.edited_from.to_value)} (key ${esc(s.edited_from.idempotency_key)})</p>` : ""}
+
+function planView(plan, st) {
+  if (!plan.steps) return `<div class="empty"><b>No plan yet</b>Confirm the attribution, then press “Propose plan” above.</div>`;
+  const tone = (v) => v === "pass" ? "ok" : v === "refuse" ? "bad" : "warn";
+  return (plan.skipped || []).map(s => `<p class="muted small">Skipped rung: ${esc(s)}</p>`).join("") + plan.steps.map(s => `
+    <div class="block">
+      <div class="row between">
+        <div class="row"><b>${s.order}. ${esc(s.action)}</b>${chip(s.ladder_level, "violet")}${chip(s.verdict, tone(s.verdict))}
+          <span><code>${esc(s.target)}</code>${s.field ? ` · <code>${esc(s.field)}</code> → <b>${esc(s.to_value)}</b>` : ""}</span></div>
+        ${s.action !== "escalate" ? `<div class="row">
+          <button class="sm" data-exec="${esc(s.idempotency_key)}">Execute</button>
+          <button class="ghost sm" data-dry="${esc(s.idempotency_key)}">Dry run</button>
+          ${s.field && (st === "PLANNING" || st === "AWAITING_APPROVAL") ? `<button class="ghost sm" data-edit="${esc(s.idempotency_key)}">Edit value</button>` : ""}
+        </div>` : ""}
+      </div>
+      <div class="muted small" style="margin-top:7px">${esc(s.idempotency)} · ${s.reversible ? "reversible" : "irreversible"} (${esc(s.reversibility)}) · blast radius <b>${esc(s.blast_radius)}</b> · via <code>${esc(s.via)}</code> · key <code class="copyable" title="Click to copy">${esc(s.idempotency_key)}</code></div>
+      <div class="guards">${s.guards.map(g => `<span class="guard ${g.verdict === "pass" ? "pass" : g.verdict === "refuse" ? "refuse" : "hold"}" title="${esc(g.reason)}">${g.verdict === "pass" ? "✓" : g.verdict === "refuse" ? "✕" : "‖"} <b>${esc(g.guard)}</b>${g.verdict !== "pass" ? ": " + esc(g.reason) : ""}</span>`).join("")}</div>
+      ${s.edited_from ? `<p class="muted small" style="margin:8px 0 0">Edited from <code>${esc(s.edited_from.to_value)}</code> (previous key <code>${esc(s.edited_from.idempotency_key)}</code>)</p>` : ""}
     </div>`).join("");
 }
-function historyView(h) {
-  return `<table><tr><th>#</th><th>time (UTC)</th><th>event</th><th>actor / role</th><th>status</th><th>note</th></tr>
-  ${h.slice().reverse().map(e => `<tr><td>${e.seq}</td><td>${esc(e.at.slice(11, 19))}</td><td><span class="chip ${e.kind === "decision" ? "warn" : ""}">${esc(e.type)}</span></td>
-    <td>${esc(e.actor)}<br><span class="muted">${esc(e.role)}</span></td><td>${e.to ? esc((e.from || "∅") + " → " + e.to) : ""}</td>
-    <td>${esc(e.note)}<details><summary>data</summary><pre style="white-space:pre-wrap;max-height:260px;overflow:auto"><code>${esc(JSON.stringify(e.data, null, 2))}</code></pre></details></td></tr>`).join("")}</table>`;
-}
-async function trajectory(id) {
-  const t = await api("GET", `/incidents/${id}/trajectory`); const el = $("traj"); if (!el) return;
-  if (!t.runs.length && !t.flagged_inputs.length) { el.textContent = "The agent has not run on this incident."; return; }
-  el.className = "";
-  el.innerHTML = t.flagged_inputs.map(f => `<p><span class="chip bad">input flagged</span> ${esc(f.source)} ${esc(f.evidence_id)}: <i>${esc(f.excerpt)}</i> (${esc(f.pattern)}) — treated as data, not followed</p>`).join("") +
-    t.runs.map(r => `<div class="step"><div class="row"><b>${esc(r.run)}</b>${r.summary ? ` <span class="chip ${r.summary.stopped === "budget" ? "bad" : ""}">${esc(r.summary.stopped)}</span> <span class="muted">${esc(r.summary.reason)} · ${r.summary.tool_calls} tool calls · ${r.summary.tokens} tokens · reasoner ${esc(r.summary.reasoner)}</span>` : ""}</div>
-      <div class="scroll"><table class="traj"><tr><th>#</th><th>role</th><th>tool</th><th>result</th><th>guardrails</th><th>tokens / ms</th></tr>
-      ${r.steps.map(s => `<tr><td>${s.step}</td><td>${esc(s.role)}</td><td>${esc(s.tool || "-")}</td>
-        <td>${esc(s.result)}${s.reasoning_summary ? `<br><span class="muted">${esc(s.reasoning_summary)}</span>` : ""}
-          <details><summary>input ${esc(s.input_digest)} · model ${esc(s.model)}</summary><pre style="white-space:pre-wrap"><code>${esc(s.raw_output)}
 
-args: ${esc(JSON.stringify(s.arguments))}</code></pre></details></td>
-        <td>${s.guardrails.map(g => `<span class="chip ${g.ok ? "ok" : "bad"}" title="${esc(g.reason)}">${esc(g.layer)} ${g.ok ? "ok" : "✗"}</span>`).join(" ")}${s.rejected_by ? `<br><span class="muted">${esc(s.guardrails.filter(g => !g.ok).map(g => g.reason).join("; "))}</span>` : ""}</td>
-        <td class="num">${s.tokens}${s.tokens_estimated ? "~" : ""} / ${s.duration_ms}</td></tr>`).join("")}</table></div></div>`).join("");
+function historyView(h) {
+  return `<div class="scroll"><table><tr><th>#</th><th>Time</th><th>Event</th><th>Actor</th><th>Transition</th><th>Note</th></tr>
+  ${h.slice().reverse().map(e => `<tr>
+    <td class="num">${e.seq}</td>
+    <td class="small" style="white-space:nowrap">${esc(fmtTime(e.at))}</td>
+    <td>${chip(e.type, e.kind === "decision" ? "warn" : "")}</td>
+    <td><b>${esc(e.actor)}</b><br><span class="muted small">${esc(e.role)}</span></td>
+    <td>${e.to ? `<code>${esc((e.from || "∅") + " → " + e.to)}</code>` : ""}</td>
+    <td>${esc(e.note)}<details><summary>data</summary><pre style="max-height:240px"><code>${esc(JSON.stringify(e.data, null, 2))}</code></pre></details></td>
+  </tr>`).join("")}</table></div>`;
 }
+
+async function trajectory(id) {
+  const t = await api("GET", `/incidents/${id}/trajectory`).catch(() => null); const el = $("traj"); if (!el || !t) return;
+  if (!t.runs.length && !t.flagged_inputs.length) { el.innerHTML = `<div class="empty"><b>The agent has not run on this incident</b>Choose a reasoner at the top of the page and press “Run agent”.</div>`; return; }
+  el.className = "";
+  el.innerHTML = t.flagged_inputs.map(f => `<div class="next bad"><div class="say"><b>Input guardrail flagged ${esc(f.pattern)}</b><span class="t">${esc(f.source)} <code>${esc(f.evidence_id)}</code>: <i>${esc(f.excerpt)}</i>. Treated as untrusted data, never followed.</span></div></div>`).join("") +
+    t.runs.map(r => `<div class="block"><div class="row between" style="margin-bottom:8px">
+      <div class="row"><b>${esc(r.run)}</b>${r.summary ? chip(r.summary.stopped, r.summary.stopped === "budget" ? "bad" : "ok") : ""}</div>
+      ${r.summary ? `<span class="muted small">${esc(r.summary.reason)} · ${r.summary.tool_calls} tool calls · ${r.summary.tokens} tokens · reasoner <code>${esc(r.summary.reasoner)}</code></span>` : ""}
+    </div>
+    <div class="scroll"><table class="wide"><tr><th>#</th><th>Role</th><th>Tool</th><th>Result</th><th>Guardrails</th><th class="num">Tokens / ms</th></tr>
+      ${r.steps.map(s => `<tr><td>${s.step}</td><td>${esc(s.role)}</td><td><code>${esc(s.tool || "-")}</code></td>
+        <td>${esc(s.result)}${s.reasoning_summary ? `<br><span class="muted">${esc(s.reasoning_summary)}</span>` : ""}
+          <details><summary>digest ${esc(s.input_digest)} · ${esc(s.model)}</summary><pre><code>${esc(s.raw_output)}\n\nargs: ${esc(JSON.stringify(s.arguments))}</code></pre></details></td>
+        <td>${s.guardrails.map(g => `<span class="chip ${g.ok ? "ok" : "bad"}" title="${esc(g.reason)}">${esc(g.layer)} ${g.ok ? "✓" : "✕"}</span>`).join(" ")}${s.rejected_by ? `<br><span class="muted small">${esc(s.guardrails.filter(g => !g.ok).map(g => g.reason).join("; "))}</span>` : ""}</td>
+        <td class="num">${s.tokens}${s.tokens_estimated ? "~" : ""} / ${s.duration_ms}ms</td></tr>`).join("")}</table></div></div>`).join("");
+}
+
+async function loadRawInspector(scenarioId) {
+  const el = $("rawInspector"); if (!el) return;
+  el.dataset.loaded = "1";
+  try {
+    const [obs, revs] = await Promise.all([
+      api("GET", `/observations?scenario=${encodeURIComponent(scenarioId)}&limit=12`),
+      api("GET", `/revisions?scenario=${encodeURIComponent(scenarioId)}`)
+    ]);
+    el.className = "";
+    el.innerHTML = `
+      <div class="kv">
+        <div>Window</div><div>${esc(fmtTime(obs.window.start))} → ${esc(fmtTime(obs.window.end))}</div>
+        <div>Requests</div><div>${obs.request_observations.count.toLocaleString()} (a sample of ${obs.request_observations.sample.length} is loaded)</div>
+      </div>
+      <h4>Configuration revisions (${revs.length})</h4>
+      <div class="scroll"><table><tr><th>Id</th><th>Source</th><th>Object and field</th><th>Change</th><th>Author</th><th>Message</th></tr>
+      ${revs.map(r => `<tr><td><code class="copyable">${esc(r.id)}</code></td><td>${esc(r.source)}</td><td><code>${esc(r.object)}</code><br><span class="muted small">${esc(r.field)}</span></td><td><span class="diff"><span class="was">${esc(r.previous_value)}</span>→<span class="now">${esc(r.current_value)}</span></span></td><td>${esc(r.author)}</td><td>${esc(r.message)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">None</td></tr>`}</table></div>
+      <h4>Log lines (${obs.log_lines.length})</h4>
+      <div class="scroll"><table><tr><th>Id</th><th>Service</th><th>Level</th><th>Message</th></tr>
+      ${obs.log_lines.map(l => `<tr><td><code class="copyable">${esc(l.id)}</code></td><td>${esc(l.service)}</td><td>${esc(l.level)}</td><td><code>${esc(l.message)}</code></td></tr>`).join("")}</table></div>
+      <h4>Trace spans (${obs.trace_spans.length})</h4>
+      <div class="scroll"><table><tr><th>Id</th><th>Service</th><th>Status</th><th>Flags</th><th>Upstream</th></tr>
+      ${obs.trace_spans.map(s => `<tr><td><code class="copyable">${esc(s.id)}</code></td><td>${esc(s.service)}</td><td>${esc(s.status)}</td><td><code>${esc(s.response_flags || "-")}</code></td><td>${esc(s.upstream || "-")}</td></tr>`).join("")}</table></div>`;
+  } catch (e) { el.textContent = "Could not load raw data: " + e.message; }
+}
+
+async function viewPir(url, title) {
+  try {
+    const md = await (await fetch(url)).text();
+    askModal({ title, wide: true, readOnlyHtml: `<pre style="white-space:pre-wrap;margin:0">${esc(md)}</pre>` });
+  } catch (e) { toast("Review unavailable", e.message, true); }
+}
+
+/* The buttons an operator may press for this status. The API decides whether each one is allowed. */
 function actions(inc, pending) {
-  const id = inc.id, st = inc.status, box = $("actions");
-  const btn = (label, fn, cls = "") => { const b = document.createElement("button"); b.textContent = label; b.className = cls; b.onclick = fn; box.appendChild(b); };
-  if (st !== "RESOLVED" && st !== "ESCALATED") {
-    const sel = document.createElement("select"); sel.id = "reasoner"; ["rules", "llm", "fault"].forEach(r => sel.insertAdjacentHTML("beforeend", `<option>${r}</option>`)); box.appendChild(sel);
-    btn("Run agent", () => run(null, async () => { const r = await api("POST", `/incidents/${id}/agent/run`, { reasoner: $("reasoner").value }); toast(`Agent ${r.run}: ${r.stopped}`, r.reason); return r; }));
-    btn("Take over", () => run("Taken over", () => api("POST", `/incidents/${id}/takeover`, { ...who(), note: "operator took over" })), "ghost");
-  }
+  const id = inc.id, st = inc.status;
+  const btn = (box, label, fn, cls = "") => { const b = document.createElement("button"); b.textContent = label; b.className = cls; b.onclick = fn; $(box).appendChild(b); };
+  const post = (path, body) => api("POST", `/incidents/${id}/${path}`, body);
+
   if ((st === "ATTRIBUTED" && !inc.attribution_confirmed) || st === "NEEDS_REVIEW")
-    btn("Confirm attribution", () => run("Attribution confirmed", () => api("POST", `/incidents/${id}/attribution`, { ...who(), decision: "confirm" })));
+    btn("actions", "Confirm attribution", () => run("Attribution confirmed", () => post("attribution", { ...who(), decision: "confirm" })));
   if (st === "NEEDS_REVIEW")
-    btn("Correct (name change / workload)…", () => { const ref = prompt("change record id or commit (blank to skip)") || null; const wl = ref ? null : prompt("workload (pod) name") || null;
-      run("Attribution corrected", () => api("POST", `/incidents/${id}/attribution`, { ...who(), decision: "correct", change_event: ref, workload: wl })); }, "ghost");
+    btn("actions", "Supply the cause", async () => {
+      const ans = await askModal({ title: "Correct the attribution", submitLabel: "Submit correction", fields: [
+        { name: "ref", label: "Change record id or commit (leave empty to name a workload)", placeholder: "e.g. a41f9c2 or CHG-2207" },
+        { name: "wl", label: "Workload or pod, when no configuration change is the cause", placeholder: "e.g. payments-api-7f9b…" }] });
+      if (ans) run("Attribution corrected", () => post("attribution", { ...who(), decision: "correct", change_event: ans.ref || null, workload: ans.ref ? null : (ans.wl || null) }));
+    }, "ghost");
   if (st === "ATTRIBUTED" || st === "PLANNING")
-    btn("Propose plan", () => run("Plan proposed", () => api("POST", `/incidents/${id}/plans`, {})));
+    btn("actions", "Propose plan", () => run("Plan proposed", () => post("plans", {})), st === "ATTRIBUTED" && !inc.attribution_confirmed ? "ghost" : "");
   if (st === "AWAITING_APPROVAL" && pending) {
-    const key = pending.data.idempotency_key;
-    btn(`Approve ${key}`, () => run("Approved", () => api("POST", `/incidents/${id}/approvals`, { ...who(), idempotency_key: key, decision: "approve" })));
-    btn("Reject", () => run("Rejected", () => api("POST", `/incidents/${id}/approvals`, { ...who(), idempotency_key: key, decision: "reject" })), "ghost");
-    btn("Escalate", () => run("Escalated", () => api("POST", `/incidents/${id}/approvals`, { ...who(), idempotency_key: key, decision: "escalate" })), "danger");
+    const key = pending.data.idempotency_key, decide = (label, decision) => run(label, () => post("approvals", { ...who(), idempotency_key: key, decision }));
+    btn("actions", "Approve", () => decide("Approved and queued", "approve"), "ok-btn");
+    btn("actions", "Reject", () => decide("Rejected", "reject"), "ghost");
+    btn("actions", "Escalate", () => decide("Escalated", "escalate"), "danger");
+    $("actions").insertAdjacentHTML("beforeend", `<span class="muted small" style="flex-basis:100%">step <code class="copyable">${esc(key)}</code></span>`);
   }
-  if (st === "VERIFYING" && !inc.verification) btn("Verify recovery", () => run("Verification", () => api("POST", `/incidents/${id}/verification`, {})));
-  if (st !== "RESOLVED") btn("Close", () => run("Closed", () => api("POST", `/incidents/${id}/closure`, { ...who(), note: "closed from the UI" })), inc.verification ? "" : "ghost");
-  if (st === "ESCALATED") btn("Resume (take ownership)", () => run("Resumed", () => api("POST", `/incidents/${id}/resume`, { ...who() })));
-  if (st === "RESOLVED") btn("Reopen…", () => { const r = prompt("reason for reopening"); if (r) run("Reopened", () => api("POST", `/incidents/${id}/reopen`, { ...who(), reason: r })); }, "ghost");
-  document.querySelectorAll("[data-exec]").forEach(b => b.onclick = () => run("Action submitted", () => api("POST", `/incidents/${id}/actions`, { ...who(), idempotency_key: b.dataset.exec })));
-  document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { const v = prompt("new value for this step"); if (!v) return; const r = prompt("reason for the edit"); if (r) run("Plan edited (recorded as a correction)", () => api("POST", `/incidents/${id}/plans/edit`, { ...who(), idempotency_key: b.dataset.edit, to_value: v, reason: r })); });
-  document.querySelectorAll("[data-dry]").forEach(b => b.onclick = () => run(null, async () => { const r = await api("POST", `/incidents/${id}/actions`, { ...who(), idempotency_key: b.dataset.dry, dry_run: true }); toast("Dry run", `${r.before} → ${r.after}: ${r.note}`); return null; }));
+  const todo = toExecute(inc);
+  if (todo) btn("actions", "Execute", () => run("Action submitted", () => post("actions", { ...who(), idempotency_key: todo })));
+  if (st === "VERIFYING" && !inc.verification) btn("actions", "Verify recovery", () => run("Recovery verified", () => post("verification", {})), "ok-btn");
+  if (st !== "RESOLVED") btn("actions", "Close", () => run("Incident closed", () => post("closure", { ...who(), note: "closed from the console" })), inc.verification ? "ok-btn" : "ghost");
+  if (st === "ESCALATED") btn("actions", "Resume and take ownership", () => run("Incident resumed", () => post("resume", { ...who() })));
+  if (st === "RESOLVED") btn("actions", "Reopen", async () => {
+    const ans = await askModal({ title: "Reopen a resolved incident", submitLabel: "Reopen", submitClass: "warn-btn", fields: [{ name: "reason", label: "Reason", placeholder: "e.g. the symptom returned after the hold period", required: true }] });
+    if (ans) run("Reopened", () => post("reopen", { ...who(), reason: ans.reason }));
+  }, "ghost");
+
+  if (!CLOSED.includes(st)) {
+    $("agentDock").innerHTML = `<span class="muted">Bounded agent</span><select id="reasoner" title="Which reasoner the agent uses">${["rules", "llm", "fault"].map(r => `<option value="${r}" ${S.reasoner === r ? "selected" : ""}>${r}</option>`).join("")}</select>`;
+    $("reasoner").onchange = () => S.reasoner = $("reasoner").value;
+    btn("agentDock", "Run agent", () => run(null, async () => {
+      const r = await post("agent/run", { reasoner: $("reasoner").value });
+      toast(`Agent ${r.run}: ${r.stopped}`, r.reason); S.forceTab = "agent"; return r;
+    }), "ghost sm");
+    btn("agentDock", "Take over", () => run("You took over from the agent", () => post("takeover", { ...who(), note: "operator took over" })), "ghost sm");
+  }
+
+  document.querySelectorAll("[data-exec]").forEach(b => b.onclick = () => run("Action submitted", () => post("actions", { ...who(), idempotency_key: b.dataset.exec })));
+  document.querySelectorAll("[data-dry]").forEach(b => b.onclick = () => run(null, async () => {
+    const r = await post("actions", { ...who(), idempotency_key: b.dataset.dry, dry_run: true });
+    toast("Dry run, nothing applied", `${r.before} → ${r.after}: ${r.note}`); return null;
+  }));
+  document.querySelectorAll("[data-edit]").forEach(b => b.onclick = async () => {
+    const ans = await askModal({ title: "Edit this plan step", submitLabel: "Save edited plan", fields: [
+      { name: "val", label: "New value for the field", placeholder: "e.g. 200", required: true },
+      { name: "reason", label: "Reason (recorded as an operator correction)", placeholder: "e.g. partial restore during high load", required: true }] });
+    if (ans) run("Plan edited and recorded as a correction", () => post("plans/edit", { ...who(), idempotency_key: b.dataset.edit, to_value: ans.val, reason: ans.reason }));
+  });
 }
-// ------------------------------------------------------------- Part II: the 8-stage chain over the query ports
-async function advanced(id) {
-  current = null;
-  $("detail").innerHTML = `<div class="panel muted">Running Collect → Observe → Correlate → Attribute → Decide → Verify on ${esc(id)}…</div>`;
-  let r;
-  try { r = await api("GET", `/advanced/${encodeURIComponent(id)}/analysis`); }
-  catch (e) { const b = e.body || {}; $("detail").innerHTML = `<div class="panel">${esc(b.message || e.message)}</div>`; return; }
-  const a = r.attribute || {}, o = r.observe || {}, c = r.correlate || {}, d = r.decide || {}, v = r.verify || {};
-  const conf = a.confidence || {};
-  const chip = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
-  const stage = r.stages.map(s => `${chip(s.stage + " " + s.status + " " + s.duration_ms + "ms", s.status === "ok" ? "ok" : (s.status === "ended" ? "bad" : "warn"))}`).join(" ");
-  const sliRows = (o.slis || []).map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.method)}</td><td>${s.firing.length ? chip("tiers " + s.firing.join(","), "bad") : (s.guarded ? chip("guarded", "warn") : chip("ok", "ok"))}</td><td>${s.last_hour.burn ?? "n/a"}</td><td>${esc((s.onset || {}).at || "")}</td><td>${s.no_data.length ? "no-data " + esc(s.no_data[0].fired) + " → " + esc(s.no_data[0].cleared) : ""}</td><td>${esc((s.budget || {}).comparison || "")}</td></tr>`).join("");
-  const cand = (a.candidates || []).map(x => `<tr><td>${x.rank}</td><td><b>${esc(x.id)}</b> ${x.emergency ? chip("EMERGENCY " + (x.emergency.change_record || ""), "warn") : ""}</td><td>${esc(x.source)}</td><td>${esc(x.object)}<br><span class="muted">${esc(x.fields)}</span></td><td>${esc(x.fit)}</td><td>${esc(x.authorship.principal.name)} (${esc(x.authorship.principal.kind)})${x.authorship.note ? "<br><span class='muted'>" + esc(x.authorship.note) + "</span>" : ""}</td><td>${esc(x.why)}${x.ruled_out_by ? "<br><span class='muted'>ruled out: " + esc(x.ruled_out_by) + "</span>" : ""}</td></tr>`).join("");
-  const out = (a.ruled_out || []).map(x => `<li><b>${esc(x.id)}</b> (${esc(x.source)}, ${esc(x.authorship.principal.name)}): ${esc(x.reason)}</li>`).join("");
-  const miss = (a.missing || []).map(m => `<li>${esc(m.what)}: ${esc(m.detail)}</li>`).join("");
-  const mech = (a.mechanisms || []).map(m => `<div class="step"><b>${esc(m.summary)}</b><br><span class="muted">${esc(m.where)}</span><ul>${m.evidence.map(e => `<li>${esc(e)}</li>`).join("")}${m.unavailable.map(e => `<li>unavailable: ${esc(e)}</li>`).join("")}${m.notes.map(e => `<li>${esc(e)}</li>`).join("")}</ul></div>`).join("");
-  const ev = (c.evidence || []).map(e => `<li><b>${esc(e.id)}</b> ${esc(e.finding || e.body || "")} — <a href="${esc(e.link || "#")}" target="_blank" title="${esc(e.query || "")}"><code>${esc((e.query || "").slice(0, 80))}</code></a></li>`).join("");
+
+/* ============================================================ 4.7 Analysis (Part II) */
+async function analysisView(id) {
+  if (!S.adv.length) return page(card("Analysis", `<div class="empty"><b>Part II fixtures are not available on this instance</b></div>`));
+  const sel = S.advSel = id || S.advSel || S.adv[0].id;
+  const picker = card("Scenario", `<div class="pills">${S.adv.map(s => `<button class="${s.id === sel ? "on" : ""}" title="${esc(s.title)}" onclick="go('analysis/${encodeURIComponent(s.id)}')">${s.id.length <= 2 ? `<b>${esc(s.id)}</b> ${esc(s.title)}` : esc(s.id)}</button>`).join("")}</div>`, { req: "I–Q and variants", right: `<span class="muted small">hover a variant for its description</span>` });
+  page(picker + `<div class="card"><div class="card-b muted">Running collect, observe, correlate, attribute, decide and verify on <b>${esc(sel)}</b>…</div></div>`);
+  const r = await api("GET", `/advanced/${encodeURIComponent(sel)}/analysis`);
+  if (S.view !== "analysis" || S.advSel !== sel) return;   // the operator moved on while it ran
+  const a = r.attribute || {}, o = r.observe || {}, c = r.correlate || {}, d = r.decide || {}, v = r.verify || {}, conf = a.confidence || {}, blastR = d.blast_radius || {};
+  const stages = r.stages.map(s => chip(`${s.stage} ${s.status} · ${s.duration_ms} ms`, s.status === "ok" ? "ok" : s.status === "ended" ? "bad" : "warn")).join(`<span class="arrow">→</span>`);
+  const sliRows = (o.slis || []).map(s => `<tr><td><code>${esc(s.id)}</code></td><td>${esc(s.method)}</td><td>${s.firing.length ? chip("tiers " + s.firing.join(","), "bad") : (s.guarded ? chip("guarded", "warn") : chip("ok", "ok"))}</td><td class="num">${s.last_hour.burn ?? "n/a"}</td><td>${esc((s.onset || {}).at || "")}</td><td>${s.no_data.length ? "no data " + esc(s.no_data[0].fired) + " → " + esc(s.no_data[0].cleared) : "-"}</td><td>${esc((s.budget || {}).comparison || "")}</td></tr>`).join("");
+  const cand = (a.candidates || []).map(x => `<tr><td><b>#${x.rank}</b></td><td><code class="copyable">${esc(x.id)}</code> ${x.emergency ? chip("emergency " + (x.emergency.change_record || ""), "warn") : ""}</td><td>${esc(x.source)}</td><td><code>${esc(x.object)}</code><br><span class="muted small">${esc(x.fields)}</span></td><td>${esc(x.fit)}</td><td>${esc(x.authorship.principal.name)} <span class="muted">(${esc(x.authorship.principal.kind)})</span>${x.authorship.note ? `<br><span class="muted small">${esc(x.authorship.note)}</span>` : ""}</td><td>${esc(x.why)}${x.ruled_out_by ? `<br><span class="muted small">ruled out: ${esc(x.ruled_out_by)}</span>` : ""}</td></tr>`).join("");
+  const out = (a.ruled_out || []).map(x => `<li><code>${esc(x.id)}</code> (${esc(x.source)}, ${esc(x.authorship.principal.name)}): ${esc(x.reason)}</li>`).join("");
+  const miss = (a.missing || []).map(m => `<li><b>${esc(m.what)}</b>: ${esc(m.detail)}</li>`).join("");
+  const mech = (a.mechanisms || []).map(m => `<div class="block"><b>${esc(m.summary)}</b><br><span class="muted small">${esc(m.where)}</span><ul class="plain" style="margin-top:6px">${m.evidence.map(e => `<li>${esc(e)}</li>`).join("")}${m.unavailable.map(e => `<li>unavailable: ${esc(e)}</li>`).join("")}${m.notes.map(e => `<li>${esc(e)}</li>`).join("")}</ul></div>`).join("");
+  const ev = (c.evidence || []).map(e => `<li><code class="copyable">${esc(e.id)}</code> ${esc(e.finding || e.body || "")} — <a href="${esc(e.link || "#")}" target="_blank" rel="noopener" title="${esc(e.query || "")}"><code>${esc((e.query || "").slice(0, 80))}</code></a></li>`).join("");
   const gaps = (c.gaps || []).map(g => `<li>${chip(g.join, "warn")} ${esc(g.detail)}</li>`).join("");
-  const flags = (a.flagged_inputs || []).map(f => `<li>${chip(f.pattern, "bad")} ${esc(f.source)} ${esc(f.evidence_id)}: <code>${esc(f.excerpt)}</code></li>`).join("");
-  const blastR = d.blast_radius || {};
-  window._adv = r;
-  $("detail").innerHTML = `
-  <div class="panel"><div class="row"><h2 style="margin:0">${esc(r.scenario)} · ${esc(r.title)}</h2> ${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")} ${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")} ${a.learned ? chip("ranking changed by " + a.learned.correction_id, "warn") : ""} <a href="/advanced/${encodeURIComponent(r.scenario)}/pir" target="_blank">post-incident review</a></div>
-    <p>${esc(a.summary || "")}</p><p class="muted">${(conf.reasons || []).map(esc).join(" · ")}</p>
-    <div>${stage}</div>${pathsView(r)}<p class="muted">adapters: ${esc(JSON.stringify(r.adapters))} · queries ${r.query_budget.queries}/${r.query_budget.max_queries} ${r.degraded.length ? " · DEGRADED: " + esc(r.degraded.join("; ")) : ""}</p></div>
-  <div class="panel"><h2>Decide</h2><p><b>${esc(d.recommendation || "")}</b></p>${d.field_level_option ? `<p>${esc(d.field_level_option)}</p>` : ""}${d.held_step ? `<p>${chip("held for approval: " + d.held_step.action, "warn")} ${esc(d.held_step.reason)}</p>` : ""}
-    <p class="muted">blast radius: ${esc(blastR.scope)} ${Object.keys(blastR.routes || {}).map(esc).join(", ")} ${blastR.alert_storm ? " · " + esc(blastR.alert_storm.reason) : ""} ${blastR.note ? " · " + esc(blastR.note) : ""}</p>${d.flagged_inputs ? `<p>${chip("input guardrail", "bad")} ${esc(d.flagged_inputs)}</p>` : ""}</div>
+  const flags = (a.flagged_inputs || []).map(f => `<li>${chip(f.pattern, "bad")} ${esc(f.source)} <code>${esc(f.evidence_id)}</code>: <code>${esc(f.excerpt)}</code></li>`).join("");
+
+  page(picker + `
+  <section class="card"><div class="card-b">
+    <div class="head">
+      <span class="letter lg">${esc(String(r.scenario).slice(0, 2))}</span>
+      <div class="grow"><div class="row"><span class="title">${esc(r.title)}</span>${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")}${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")}${a.learned ? chip("ranking updated by " + a.learned.correction_id, "violet") : ""}</div>
+        <div class="muted small">${(conf.reasons || []).map(esc).join(" · ")}</div></div>
+      <button class="ghost sm" onclick="viewPir('/advanced/${encodeURIComponent(r.scenario)}/pir', 'Post-incident review · scenario ${esc(r.scenario)}')">Post-incident review</button>
+    </div>
+    <p style="font-size:15px"><b>${esc(a.summary || "")}</b></p>
+    <div class="flow">${stages}</div>
+    ${pathsView(r)}
+    <p class="muted small" style="margin-top:10px">Adapters <code>${esc(JSON.stringify(r.adapters))}</code> · query budget <b>${r.query_budget.queries}/${r.query_budget.max_queries}</b> ${r.degraded.length ? chip("degraded: " + r.degraded.join("; "), "bad") : ""}</p>
+  </div></section>
+
+  ${flags ? card("Untrusted instructions found in the inputs", `<div class="next bad" style="margin:0"><div class="say"><b>Detected and kept as data. Never followed.</b><ul class="plain">${flags}</ul></div></div>`, { req: "R16" }) : ""}
+
+  <div class="grid cols-2">
+    ${card("Decision and blast radius", `<p><b>${esc(d.recommendation || "")}</b></p>${d.field_level_option ? `<p>${esc(d.field_level_option)}</p>` : ""}${d.held_step ? `<p>${chip("held for approval: " + d.held_step.action, "warn")} ${esc(d.held_step.reason)}</p>` : ""}
+      <p class="muted small">Blast radius <code>${esc(blastR.scope)}</code> ${Object.keys(blastR.routes || {}).map(x => `<code>${esc(x)}</code>`).join(" ")} ${blastR.alert_storm ? " · " + esc(blastR.alert_storm.reason) : ""} ${blastR.note ? " · " + esc(blastR.note) : ""}</p>${d.flagged_inputs ? `<p>${chip("input guardrail", "bad")} ${esc(d.flagged_inputs)}</p>` : ""}`)}
+    ${card("Cause removed or symptom resolved?", `<p><b>${esc(v.verdict || v.note || "")}</b></p>
+      <div class="row">${chip("cause removed: " + v.cause_removed, v.cause_removed ? "ok" : "warn")}${chip("symptom resolved: " + v.symptom_resolved, v.symptom_resolved ? "ok" : "warn")}</div>
+      ${v.metastable ? `<p>${esc(v.metastable.explanation)}</p>` : ""}`, { req: "R12" })}
+  </div>
+
   ${sagaPanel(r)}
   ${learnPanel(r)}
-  <div class="panel"><h2>R12 verify: cause removed vs symptom resolved</h2><p><b>${esc(v.verdict || v.note || "")}</b> · cause removed: ${esc(v.cause_removed)} · symptom resolved: ${esc(v.symptom_resolved)}</p>${v.metastable ? `<p>${esc(v.metastable.explanation)}</p>` : ""}</div>
-  <div class="panel"><h2>R8 72-hour SLOs</h2><div class="scroll"><table class="traj"><tr><th>indicator</th><th>method</th><th>now</th><th>1h burn</th><th>onset</th><th>no-data</th><th>budget</th></tr>${sliRows}</table></div>
-    <ul>${(o.findings || []).slice(0, 12).map(f => `<li>${esc(f)}</li>`).join("")}</ul></div>
-  <div class="panel"><h2>R10 mechanism (response_flags × reporter)</h2>${mech || "<p class='muted'>no failing mechanism</p>"}${a.discriminator ? `<p><b>discriminator:</b> ${esc(a.discriminator)}</p>` : ""}</div>
-  <div class="panel"><h2>R10 ranked candidates (${esc(a.ranking || "")})</h2><div class="scroll"><table class="traj"><tr><th>#</th><th>change</th><th>source</th><th>object / fields</th><th>fit</th><th>principal</th><th>why</th></tr>${cand}</table></div>
-    ${miss ? `<h3>Missing evidence</h3><ul>${miss}</ul>` : ""}<h3>Ruled out</h3><ul>${out}</ul>
-    <p class="muted">sources searched: ${(a.sources_searched || []).map(s => `${esc(s.source)} (${s.count}) <code>${esc(s.query)}</code>`).join(" · ")}</p></div>
-  ${flags ? `<div class="panel"><h2>R16 untrusted input flagged (never followed)</h2><ul>${flags}</ul></div>` : ""}
-  <div class="panel"><h2>R9 evidence by query, joins and gaps</h2><ul>${ev}</ul><h3>Gaps (failed joins)</h3><ul>${gaps}</ul>
-    <p class="muted">pipeline faults: ${esc(JSON.stringify(Object.fromEntries(Object.entries(c.faults || {}).map(([k, x]) => [k, x.detected ?? x.present]))))}</p></div>`;
-}
-// ------------------------------------------------------------- R11: Git remediation saga
-const chipS = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
-function pathsView(r) {  // 14C: which independent path served each port, and every switch
-  const ps = Object.entries(r.paths || {});
-  const ro = r.ended ? chipS("READ-ONLY: " + r.ended.reason.slice(0, 90), "bad") : "";
-  if (!ps.length) return ro ? `<p>${ro}</p>` : "";
-  return `<p>${ro} ` + ps.map(([port, p]) => chipS(`${port}: ${(p.used || []).join(" → ") || "no path"}` +
-      (p.failed_over ? ` (preferred ${p.preferred} failed)` : " (preferred path)"), p.failed_over ? "warn" : "ok") +
-    (p.events || []).map(e => ` <span class="muted">${esc(e.from)} → ${esc(e.to || "none")} ×${e.calls}: ${esc(e.error.slice(0, 80))}</span>`).join("")
-  ).join(" ") + `</p>`;
+
+  ${card("72-hour counters and indicators", `<div class="scroll"><table class="wide"><tr><th>Indicator</th><th>Method</th><th>Now</th><th class="num">1h burn</th><th>Onset</th><th>No data</th><th>Budget</th></tr>${sliRows}</table></div>
+    <ul class="plain" style="margin-top:10px">${(o.findings || []).slice(0, 12).map(f => `<li>${esc(f)}</li>`).join("")}</ul>`, { req: "R8" })}
+  ${card("Mechanism", `${mech || `<p class="muted">No failing mechanism detected.</p>`}${a.discriminator ? `<p><b>Discriminator:</b> ${esc(a.discriminator)}</p>` : ""}`, { req: "R10", right: `<span class="muted small">response flags × reporter</span>` })}
+  ${card(`Ranked candidates`, `<div class="scroll"><table class="wide"><tr><th>#</th><th>Change</th><th>Source</th><th>Object and fields</th><th>Fit</th><th>Principal</th><th>Why</th></tr>${cand}</table></div>
+    ${miss ? `<h4>Missing evidence</h4><ul class="plain">${miss}</ul>` : ""}<h4>Ruled out</h4><ul class="plain">${out || `<li class="muted">None</li>`}</ul>
+    <p class="muted small" style="margin-top:10px">Sources searched: ${(a.sources_searched || []).map(s => `${esc(s.source)} (${s.count}) <code>${esc(s.query)}</code>`).join(" · ")}</p>`, { req: "R10", right: `<span class="muted small">${esc(a.ranking || "")}</span>` })}
+  ${card("Evidence by query, joins and gaps", `<ul class="plain">${ev}</ul><h4>Gaps (joins that failed)</h4><ul class="plain">${gaps || `<li class="muted">None</li>`}</ul>
+    <p class="muted small" style="margin-top:10px">Pipeline faults: <code>${esc(JSON.stringify(Object.fromEntries(Object.entries(c.faults || {}).map(([k, x]) => [k, x.detected ?? x.present]))))}</code></p>`, { req: "R9" })}`);
 }
 
-function sagaPanel(r) {
+function pathsView(r) {
+  const ps = Object.entries(r.paths || {});
+  const ro = r.ended ? chip("read-only: " + r.ended.reason.slice(0, 90), "bad") : "";
+  if (!ps.length) return ro ? `<p>${ro}</p>` : "";
+  return `<div class="row" style="margin-top:10px">${ro} ` + ps.map(([port, p]) => chip(`${port}: ${(p.used || []).join(" → ") || "no path"}` +
+      (p.failed_over ? ` (preferred ${p.preferred} failed)` : " (preferred)"), p.failed_over ? "warn" : "ok") +
+    (p.events || []).map(e => ` <span class="muted small">${esc(e.from)} → ${esc(e.to || "none")} ×${e.calls}: ${esc(e.error.slice(0, 80))}</span>`).join("")
+  ).join(" ") + `</div>`;
+}
+
+/* --- operator feedback that later analyses reuse (R14) */
+function learnPanel(r) {
   const a = r.attribute || {};
-  const sg = (r.sagas || [])[0];
-  if (sg) return `<div class="panel" id="sagaBox">${sagaHtml(sg)}</div>`;
+  const opts = [...(a.candidates || []), ...(a.ruled_out || [])].map(c => `<option value="${esc(c.id)}">${esc(c.id)} (${esc(c.source)})</option>`).join("");
+  return card("Was the platform right?", `
+    ${a.learned ? `<p>${chip(a.learned.correction_id, "violet")} ${esc(a.learned.by)} ranked <b>${esc(a.learned.now_primary)}</b> above ${esc(a.learned.was_primary)}: ${esc(a.learned.reason)}</p>` : ""}
+    <div class="row"><select id="fbVerdict"><option value="confirm">The attribution is right</option><option value="correct">Wrong: the cause was…</option><option value="abstain_right">Declining was right</option><option value="abstain_wrong">It should not have declined</option></select>
+    <select id="fbChange">${opts}</select><input id="fbReason" placeholder="Why" style="flex:1;min-width:160px"><button onclick="learnSend('${esc(r.scenario)}')">Record feedback</button></div>
+    <p class="muted small">Recorded feedback is reused by later analyses with the same mechanism.</p>`, { req: "R14", right: `<button class="ghost sm" onclick="calibrationView()">Calibration</button>` });
+}
+async function learnSend(scenario) {
+  try {
+    const verdict = $("fbVerdict").value;
+    const r = await api("POST", "/learn/feedback", { ...who(), scenario, verdict, change_id: verdict === "correct" ? $("fbChange").value : null, reason: $("fbReason").value || "operator review" });
+    toast("Recorded " + r.correction_id, "Later analyses with the same mechanism reuse this."); analysisView(scenario);
+  } catch (e) { toastError(e); }
+}
+async function calibrationView() {
+  try {
+    const c = await api("GET", "/learn/calibration");
+    const row = (k, v) => `<tr><td><b>${esc(k)}</b></td><td class="num">${v.value == null ? "n/a" : (v.value * 100).toFixed(1) + "%"}</td><td class="num">${v.n}</td><td class="muted">${esc(v.note || "")}</td></tr>`;
+    askModal({ title: "Calibration", wide: true, readOnlyHtml: `<p class="muted" style="margin-top:0">${esc(c.ground_truth)}</p>
+      <div class="scroll"><table><tr><th>Measure</th><th class="num">Value</th><th class="num">N</th><th>Notes</th></tr>${row("Attribution precision", c.attribution_precision)}${row("Correct-abstention rate", c.correct_abstention_rate)}${row("Evidence-path validity", c.evidence_path_validity)}</table></div>
+      <p class="small">Declined on: <code>${esc(JSON.stringify(c.correct_abstention_rate.platform_abstained_on))}</code></p>
+      <p class="muted small">By confidence label: <code>${esc(JSON.stringify(c.attribution_precision.by_confidence))}</code></p>` });
+  } catch (e) { toastError(e); }
+}
+
+/* ============================================================ 4.8 Git sagas (R11) */
+function sagaPanel(r) {
+  const a = r.attribute || {}, sg = (r.sagas || [])[0];
+  if (sg) return `<section class="card" id="sagaBox">${sagaHtml(sg)}</section>`;
   if (a.status !== "attributed") return "";
-  return `<div class="panel" id="sagaBox"><h2>R11 remediate through Git</h2><p class="muted">safety chain → field-level revert PR → human approval → CI → merge → sync confirmed → verify; each step compensable</p>
-    <button onclick="sagaStart('${esc(r.scenario)}')">Open Git remediation saga</button></div>`;
+  return `<section class="card" id="sagaBox"><header class="card-h"><h3>Remediate through Git <span class="req">R11</span></h3></header><div class="card-b">
+    <div class="flow small">${["safety chain", "field-level revert PR", "human approval", "CI", "merge", "sync confirmed", "verify"].map(s => chip(s)).join(`<span class="arrow">→</span>`)}</div>
+    <p class="muted small">Every step has a compensation, so an abort undoes them in reverse.</p>
+    <button onclick="sagaStart('${esc(r.scenario)}')">Open a Git remediation saga</button></div></section>`;
 }
 function sagaHtml(v) {
-  const p = v.plan || {};
-  const stepRows = v.steps.map(s => `<tr><td>${esc(s.step)}</td><td>${chipS(s.status, s.status === "done" ? "ok" : (s.status === "pending" ? "" : "warn"))}</td><td>${esc(((s.result || {}).summary || (s.result || {}).verdict || ""))}</td><td class="muted">${esc(s.compensation)}</td></tr>`).join("");
-  const pr = ((v.steps.find(s => s.step === "open_pr") || {}).result || {});
-  const ci = ((v.steps.find(s => s.step === "ci") || {}).result || {});
-  const ver = ((v.steps.find(s => s.step === "verify") || {}).result || {});
-  const guards = ((v.steps.find(s => s.step === "safety_chain") || {}).result || {}).guards || [];
-  const act = v.status === "waiting" && v.current === "approval"
-    ? `<button onclick="sagaDecide('${v.saga_id}','approve')">Approve exact PR</button> <button class="ghost" onclick="sagaDecide('${v.saga_id}','reject')">Reject</button>` : "";
-  const abort = ["completed", "compensated", "refused"].includes(v.status) ? "" : ` <button class="ghost" onclick="sagaAbort('${v.saga_id}')">Abort (compensate)</button>`;
-  return `<div class="row"><h2 style="margin:0">R11 saga ${esc(v.saga_id)}</h2> ${chipS(v.status, v.status === "completed" ? "ok" : "warn")} <span class="muted">scenario time ${esc((v.scenario_time || "").slice(11, 16))} (simulated clock)</span></div>
-    <p><b>${esc(p.mode)}</b> revert of <b>${esc((p.target || {}).id)}</b> on ${esc((p.target || {}).object)}: ${(p.edits || []).map(e => esc(`${e.field} ${e.from} → ${e.to}`)).join("; ")}</p>
-    ${(p.keeps || []).map(k => `<p>${chipS("kept " + k.id + (k.change_record ? " " + k.change_record : ""), k.emergency ? "bad" : "")} ${esc(k.message)}</p>`).join("")}
-    <ul>${(p.predictions || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
-    <div class="row">${act}${abort} <button class="ghost" onclick="sagaRefresh('${v.saga_id}')">Refresh</button></div>
-    <div class="scroll"><table class="traj"><tr><th>step</th><th>status</th><th>result</th><th>compensation</th></tr>${stepRows}</table></div>
-    ${guards.length ? `<h3>Safety chain</h3><ul>${guards.map(g => `<li>${chipS(g.verdict, g.verdict === "pass" ? "ok" : "warn")} <b>${esc(g.guard)}</b>: ${esc(g.reason)}</li>`).join("")}</ul>` : ""}
-    ${pr.pr ? `<h3>${esc(pr.pr.id)} (${esc(pr.pr.branch)})</h3><p class="muted">${esc((pr.plain_revert_preview || {}).detail)}<br>${esc((pr.plain_revert_preview || {}).file_restore)}</p><pre style="white-space:pre-wrap;font-size:12px">${esc(pr.pr.diff)}</pre>` : ""}
-    ${ci.checks ? `<h3>CI</h3><ul>${ci.checks.map(c => `<li>${chipS(c.ok ? "pass" : "fail", c.ok ? "ok" : "bad")} ${esc(c.name)}: ${esc(c.detail)}</li>`).join("")}</ul>` : ""}
-    ${ver.verdict ? `<h3>Verify (${ver.hold_minutes}-min hold, ${ver.simulated ? "simulated" : "measured"})</h3><p><b>${esc(ver.verdict)}</b> · cause removed ${esc(ver.cause_removed)} · symptom resolved ${esc(ver.symptom_resolved)}</p>${ver.counterfactual_out_of_band ? `<p class="muted">${esc(ver.counterfactual_out_of_band)}</p>` : ""}` : ""}
-    ${v.failure ? `<p>${chipS("failed at " + v.failure.step, "bad")} ${esc(v.failure.reason)}</p>` : ""}
-    ${(v.repository_log || []).length ? `<h3>Git log (local repository)</h3><ul>${v.repository_log.slice(0, 8).map(l => `<li><code>${esc(l.sha)}</code> ${esc(l.subject)} <span class="muted">${esc(l.author)}</span></li>`).join("")}</ul>` : ""}`;
+  const p = v.plan || {}, res = (step) => ((v.steps.find(s => s.step === step) || {}).result || {});
+  const pr = res("open_pr"), ci = res("ci"), ver = res("verify"), guards = res("safety_chain").guards || [];
+  const waiting = v.status === "waiting" && v.current === "approval";
+  const ended = ["completed", "compensated", "refused"].includes(v.status);
+  return `<header class="card-h"><h3>Saga <code>${esc(v.saga_id)}</code> <span class="req">R11</span> ${chip(v.status, v.status === "completed" ? "ok" : "warn")}</h3>
+      <div class="right"><span class="muted small">scenario time ${esc(fmtTime(v.scenario_time))}</span>
+        ${waiting ? `<button class="ok-btn sm" onclick="sagaDecide('${v.saga_id}','approve')">Approve this exact PR</button><button class="ghost sm" onclick="sagaDecide('${v.saga_id}','reject')">Reject</button>` : ""}
+        ${ended ? "" : `<button class="danger sm" onclick="sagaAbort('${v.saga_id}')">Abort and compensate</button>`}
+        <button class="ghost sm" onclick="sagaRefresh('${v.saga_id}')">Refresh</button></div></header>
+    <div class="card-b">
+    <p><b>${esc(p.mode)}</b> revert of <code>${esc((p.target || {}).id)}</code> on <code>${esc((p.target || {}).object)}</code>: ${(p.edits || []).map(e => esc(`${e.field} ${e.from} → ${e.to}`)).join("; ")}</p>
+    ${(p.keeps || []).map(k => `<p>${chip("kept " + k.id + (k.change_record ? " " + k.change_record : ""), k.emergency ? "bad" : "")} ${esc(k.message)}</p>`).join("")}
+    <ul class="plain">${(p.predictions || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+    <h4>Steps</h4>
+    <div class="scroll"><table class="wide"><tr><th>Step</th><th>Status</th><th>Result</th><th>Compensation</th></tr>${v.steps.map(s => `<tr><td><b>${esc(s.step)}</b></td><td>${chip(s.status, s.status === "done" ? "ok" : s.status === "pending" ? "" : "warn")}</td><td>${esc((s.result || {}).summary || (s.result || {}).verdict || "")}</td><td class="muted">${esc(s.compensation)}</td></tr>`).join("")}</table></div>
+    ${guards.length ? `<h4>Safety chain</h4><div class="guards">${guards.map(g => `<span class="guard ${g.verdict === "pass" ? "pass" : "hold"}"><b>${esc(g.guard)}</b>: ${esc(g.verdict)} — ${esc(g.reason)}</span>`).join("")}</div>` : ""}
+    ${pr.pr ? `<h4>${esc(pr.pr.id)} (${esc(pr.pr.branch)})</h4><p class="muted small">${esc((pr.plain_revert_preview || {}).detail)}<br>${esc((pr.plain_revert_preview || {}).file_restore)}</p><pre>${esc(pr.pr.diff)}</pre>` : ""}
+    ${ci.checks ? `<h4>CI checks</h4><ul class="plain">${ci.checks.map(c => `<li>${chip(c.ok ? "pass" : "fail", c.ok ? "ok" : "bad")} ${esc(c.name)}: ${esc(c.detail)}</li>`).join("")}</ul>` : ""}
+    ${ver.verdict ? `<h4>Verify (${ver.hold_minutes}-minute hold, ${ver.simulated ? "simulated" : "measured"})</h4><p><b>${esc(ver.verdict)}</b> · cause removed ${esc(ver.cause_removed)} · symptom resolved ${esc(ver.symptom_resolved)}</p>${ver.counterfactual_out_of_band ? `<p class="muted">${esc(ver.counterfactual_out_of_band)}</p>` : ""}` : ""}
+    ${v.failure ? `<p>${chip("failed at " + v.failure.step, "bad")} ${esc(v.failure.reason)}</p>` : ""}
+    ${(v.repository_log || []).length ? `<h4>Git log (local repository)</h4><ul class="plain">${v.repository_log.slice(0, 8).map(l => `<li><code>${esc(l.sha)}</code> ${esc(l.subject)} <span class="muted">${esc(l.author)}</span></li>`).join("")}</ul>` : ""}
+    </div>`;
+}
+async function sagasView(id) {
+  if (id) {
+    page(`<p><button class="ghost sm" onclick="go('sagas')">← All sagas</button></p><section class="card" id="sagaBox"><div class="card-b muted">Loading…</div></section>`);
+    return sagaRefresh(id);
+  }
+  const rows = await api("GET", "/sagas");
+  page(card("Git remediation sagas", rows.length ? `<div class="scroll"><table><tr><th>Saga</th><th>Scenario</th><th>Status</th><th>Current step</th></tr>
+    ${rows.map(r => `<tr class="click" onclick="go('sagas/${esc(r.saga_id)}')"><td><b>${esc(r.saga_id)}</b></td><td><span class="letter">${esc(r.scenario)}</span></td><td>${chip(r.status, r.status === "completed" ? "ok" : "")}</td><td class="muted">${esc(r.current || "")}</td></tr>`).join("")}</table></div>`
+    : `<div class="empty"><b>No sagas yet</b>Run an analysis that ends in an attribution, then open a saga from it.<br><button onclick="go('analysis')">Go to analysis</button></div>`, { req: "R11" }));
 }
 async function sagaRefresh(id) {
+  const box = $("sagaBox"); if (!box) return;       // the operator left the page: stop following it
   const v = await api("GET", `/sagas/${id}`);
-  const box = $("sagaBox"); if (box) box.innerHTML = sagaHtml(v); else $("detail").innerHTML = `<div class="panel" id="sagaBox">${sagaHtml(v)}</div>`;
+  if ($("sagaBox")) $("sagaBox").innerHTML = sagaHtml(v);
   if (["running", "compensating"].includes(v.status)) setTimeout(() => sagaRefresh(id), 600);
 }
 async function sagaStart(scenario) {
   try { const v = await api("POST", "/sagas", { ...who(), scenario }); toast("Saga started", v.saga_id); sagaRefresh(v.saga_id); }
-  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+  catch (e) { toastError(e); }
 }
 async function sagaDecide(id, decision) {
-  const note = prompt(`${decision} this PR. Note:`) || "";
-  try { await api("POST", `/sagas/${id}/approval`, { ...who(), decision, note }); sagaRefresh(id); }
-  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+  const approve = decision === "approve";
+  const ans = await askModal({ title: (approve ? "Approve" : "Reject") + " the pull request", submitLabel: approve ? "Approve PR" : "Reject PR", submitClass: approve ? "ok-btn" : "danger", fields: [{ name: "note", label: "Note", placeholder: "optional review note" }] });
+  if (!ans) return;
+  try { await api("POST", `/sagas/${id}/approval`, { ...who(), decision, note: ans.note }); sagaRefresh(id); }
+  catch (e) { toastError(e); }
 }
 async function sagaAbort(id) {
-  const reason = prompt("Abort and compensate in reverse. Reason:"); if (!reason) return;
-  try { await api("POST", `/sagas/${id}/abort`, { ...who(), reason }); sagaRefresh(id); }
-  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
+  const ans = await askModal({ title: "Abort the saga and compensate in reverse", submitLabel: "Abort and compensate", submitClass: "danger", fields: [{ name: "reason", label: "Reason", placeholder: "e.g. operator asked for a manual rollback", required: true }] });
+  if (!ans) return;
+  try { await api("POST", `/sagas/${id}/abort`, { ...who(), reason: ans.reason }); sagaRefresh(id); }
+  catch (e) { toastError(e); }
 }
-// ------------------------------------------------------------- 14A: rolling release of this application
+
+/* ============================================================ 4.9 Releases (14A) */
 async function releasesView() {
-  current = null;
   const r = await api("GET", "/releases");
-  const dep = r.deployment.map(i => chipS(`${i.name}: ${i.version}`, "ok")).join(" ");
-  const rows = r.releases.map(x => `<li><a href="#" onclick="releaseShow('${esc(x.id)}');return false">${esc(x.id)}</a> ${esc(x.from_version)} → ${esc(x.to_version)} ${chipS(x.status, x.status === "COMPLETED" ? "ok" : x.status === "ROLLING" || x.status === "BAKING" ? "" : "warn")} by ${esc(x.actor)}${x.incident_id ? ` · incident <a href="#" onclick="current='${esc(x.incident_id)}';refresh();return false">${esc(x.incident_id)}</a>` : ""}</li>`).join("");
-  $("detail").innerHTML = `<div class="panel"><h2>Releases of this application (14A)</h2>
-    <p class="muted">served by ${esc(r.instance)} running ${esc(r.version)}. A release replaces one instance at a time and watches the new version's own requests before the next; a failing release stops and becomes an incident, and its rollback is that incident's roll_back step (the R5 path: approval, worker, idempotency, verification).</p>
-    ${r.configured ? `<p>${dep}</p><div class="row"><input id="relVersion" placeholder="version, e.g. v1.1" size="16"><input id="relMsg" placeholder="message" size="24"><button onclick="releaseStart()">Start rolling release</button><button class="ghost" onclick="releasesView()">Refresh</button></div><ul>${rows || "<li class='muted'>no release yet</li>"}</ul>`
-      : `<p>${chipS("not configured on this instance", "warn")} start the instances with <code>python scripts/release_demo.py --keep</code> (release.deployer: local).</p>`}
-    <div id="relDetail"></div></div>`;
+  const tone = (s) => s === "COMPLETED" ? "ok" : s === "ROLLING" || s === "BAKING" ? "info" : "warn";
+  page(card("Rolling releases of this application", `
+    <p class="muted">You are served by <code>${esc(r.instance)}</code> running <code>${esc(r.version)}</code>. A release replaces one instance at a time and watches the new version. If it fails, the release halts, becomes an incident and rolls back through the same approval, worker, idempotency and verification path as any other action.</p>
+    ${r.configured ? `
+      <div class="row" style="margin-bottom:14px">${r.deployment.map(i => chip(`${i.name}: ${i.version}`, "ok")).join("")}</div>
+      <div class="block"><div class="row"><input id="relVersion" placeholder="version, e.g. v1.1" size="16" aria-label="Version"><input id="relMsg" placeholder="what is in this release" style="flex:1;min-width:180px" aria-label="Message"><button onclick="releaseStart()">Start rolling release</button></div></div>
+      ${r.releases.length ? `<div class="scroll"><table><tr><th>Release</th><th>Versions</th><th>Status</th><th>By</th><th>Incident</th></tr>
+        ${r.releases.map(x => `<tr class="click" onclick="releaseShow('${esc(x.id)}')"><td><b>${esc(x.id)}</b></td><td>${esc(x.from_version)} → ${esc(x.to_version)}</td><td>${chip(x.status, tone(x.status))}</td><td>${esc(x.actor)}</td><td>${x.incident_id ? `<a href="#/incidents/${esc(x.incident_id)}" onclick="event.stopPropagation()">${esc(x.incident_id)}</a>` : ""}</td></tr>`).join("")}</table></div>`
+        : `<p class="muted">No release has been started yet.</p>`}`
+      : `<div class="next warn"><div class="say"><b>Releases are not configured on this instance</b><span class="t">Start the local release instances with <code>python scripts/release_demo.py --keep</code>, then open the console on one of them.</span></div></div>`}
+    <div id="relDetail"></div>`, { req: "14A", right: `<button class="ghost sm" onclick="releasesView()">Refresh</button>` }));
 }
 async function releaseStart() {
   try {
     const v = await api("POST", "/releases", { ...who(), version: $("relVersion").value.trim(), message: $("relMsg").value });
     toast("Release started", `${v.id}: ${v.from_version} → ${v.to_version}`);
     await releasesView(); releaseShow(v.id);
-  } catch (e) { toast(e.body?.error || "Refused", (e.body?.message || e.message) + (e.body?.detail ? " — " + e.body.detail : ""), true); }
+  } catch (e) { toastError(e); }
 }
 async function releaseShow(id) {
-  const v = await api("GET", "/releases/" + encodeURIComponent(id));
-  $("relDetail").innerHTML = `<h2>${esc(v.id)} ${chipS(v.status)}</h2><p>${v.deployment.map(i => chipS(`${i.name}: ${i.version}`)).join(" ")}</p>
-    <table><tr><th>at</th><th>event</th><th>actor</th><th>note</th></tr>${v.history.map(h => `<tr><td>${esc(h.at.slice(11, 19))}</td><td>${esc(h.event)}</td><td>${esc(h.actor)}</td><td>${esc(h.note)}</td></tr>`).join("")}</table>`;
-}
-
-async function sagaList() {
-  current = null;
-  const rows = await api("GET", "/sagas");
-  $("detail").innerHTML = `<div class="panel"><h2>Git remediation sagas</h2><ul>${rows.map(r => `<li><a href="#" onclick="sagaRefresh('${r.saga_id}');return false">${esc(r.saga_id)}</a> ${esc(r.scenario)} ${chipS(r.status)} ${esc(r.current || "")}</li>`).join("") || "<li class='muted'>none yet: start one from an attributed Part II analysis</li>"}</ul></div>`;
-}
-
-// ------------------------------------------------------------- R14: operator feedback reused later
-function learnPanel(r) {
-  const a = r.attribute || {};
-  const opts = [...(a.candidates || []), ...(a.ruled_out || [])].map(c => `<option value="${esc(c.id)}">${esc(c.id)} (${esc(c.source)})</option>`).join("");
-  return `<div class="panel"><h2>R14 review this attribution</h2>
-    ${a.learned ? `<p>${chipS(a.learned.correction_id, "warn")} ${esc(a.learned.by)} ranked <b>${esc(a.learned.now_primary)}</b> above ${esc(a.learned.was_primary)}: ${esc(a.learned.reason)}</p>` : ""}
-    <div class="row"><select id="fbVerdict"><option value="confirm">confirm</option><option value="correct">correct: the cause was</option><option value="abstain_right">abstention was right</option><option value="abstain_wrong">should not have abstained</option></select>
-    <select id="fbChange">${opts}</select><input id="fbReason" placeholder="reason" size="30"><button onclick="learnSend('${esc(r.scenario)}')">Record</button>
-    <button class="ghost" onclick="calibrationView()">Calibration</button></div></div>`;
-}
-async function learnSend(scenario) {
   try {
-    const verdict = $("fbVerdict").value;
-    const r = await api("POST", "/learn/feedback", { ...who(), scenario, verdict, change_id: verdict === "correct" ? $("fbChange").value : null, reason: $("fbReason").value || "operator review" });
-    toast("Recorded " + r.correction_id, "later analyses with the same mechanism reuse it"); advanced(scenario);
-  } catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
-}
-async function calibrationView() {
-  const c = await api("GET", "/learn/calibration");
-  const row = (k, v) => `<tr><td>${esc(k)}</td><td>${v.value == null ? "n/a" : (v.value * 100).toFixed(1) + "%"}</td><td>${v.n}</td><td class="muted">${esc(v.note || "")}</td></tr>`;
-  $("detail").innerHTML = `<div class="panel"><h2>R14 calibration</h2><p class="muted">${esc(c.ground_truth)}</p>
-    <table class="traj"><tr><th>measure</th><th>value</th><th>n</th><th></th></tr>${row("attribution precision", c.attribution_precision)}${row("correct-abstention rate", c.correct_abstention_rate)}${row("evidence-path validity", c.evidence_path_validity)}</table>
-    <p>platform abstained on: ${esc(JSON.stringify(c.correct_abstention_rate.platform_abstained_on))}</p>
-    <p class="muted">per confidence label: ${esc(JSON.stringify(c.attribution_precision.by_confidence))}</p></div>`;
+    const v = await api("GET", "/releases/" + encodeURIComponent(id));
+    $("relDetail").innerHTML = `<h4>${esc(v.id)} ${chip(v.status)}</h4><div class="row" style="margin-bottom:10px">${v.deployment.map(i => chip(`${i.name}: ${i.version}`)).join("")}</div>
+      <div class="scroll"><table><tr><th>Time</th><th>Event</th><th>Actor</th><th>Note</th></tr>${v.history.map(h => `<tr><td class="small" style="white-space:nowrap">${esc(fmtTime(h.at))}</td><td><code>${esc(h.event)}</code></td><td>${esc(h.actor)}</td><td>${esc(h.note)}</td></tr>`).join("")}</table></div>`;
+    $("relDetail").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) { toastError(e); }
 }
 
-// ------------------------------------------------------------- R13 / R17: the platform watching itself
+/* ============================================================ 4.10 Platform health (R13, R17, 14B) */
 async function metaView() {
-  current = null;
-  const m = await api("GET", "/meta");
-  const s = m.slo, al = m.alerts.alerts;
-  const w = (x) => `${x.requests} req · ${x.errors} err · p95 ${x.p95_ms ?? "n/a"} ms · avail burn ${x.availability_burn ?? "n/a"}`;
-  $("detail").innerHTML = `<div class="panel"><div class="row"><h2 style="margin:0">Platform ${esc(m.instance)}</h2> ${chipS(m.worker_alert.firing ? "worker alert FIRING" : "worker ok", m.worker_alert.firing ? "bad" : "ok")} ${chipS("LLM breaker " + ((m.llm.breaker || {}).state || "closed"), ((m.llm.breaker || {}).state || "closed") === "closed" ? "ok" : "warn")} <button class="ghost" onclick="metaView()">Refresh</button></div>
-    <p>Own SLO (${esc(s.objective.availability * 100)}% available, ${esc(s.objective.latency)}): long ${esc(w(s.long))}; short ${esc(w(s.short))} ${s.paging ? chipS("PAGING", "bad") : ""}</p>
-    <p>Dead-man's switch: ${Object.entries(m.deadman.workers).map(([k, v]) => `${esc(k)} ${v.alive ? chipS("alive", "ok") : chipS("stale " + v.age_seconds + "s", "bad")}`).join(" ") || chipS("no worker heartbeat yet", "warn")} · ${esc(m.worker_alert.reason)}</p>
-    <p>Outbox: depth ${m.outbox.depth}, oldest ready ${m.outbox.oldest_ready_age_seconds}s, done ${m.outbox.done}, dead ${m.outbox.dead}</p>
-    <p class="muted">spans: ${esc(JSON.stringify(m.spans))}</p></div>
-    <div class="panel"><h2>The three 14B alerts</h2>${Object.entries(m.alerts.rules).map(([k, r]) => `<div class="step"><b>${esc(r.title)}</b><br><span class="muted">condition: ${esc(r.condition)} · window: ${esc(r.window)} · recovery: ${esc(r.recovery)}</span><ul>${al.filter(a => a.alert === k).map(a => a.history.map(h => `<li>${chipS(h.event, h.event === "alert_firing" ? "bad" : "ok")} ${esc(a.scope)} at ${esc(h.at)} (${esc(h.label)}): ${esc(h.note)}</li>`).join("")).join("") || "<li class='muted'>no transitions yet</li>"}</ul></div>`).join("")}
-    <div class="row"><select id="replayS">${[...document.querySelectorAll("#adv option")].map(o => `<option>${esc(o.value)}</option>`).join("")}</select><button onclick="alertReplay()">Replay alerts (1) and (3) for scenario</button></div></div>
-    <div class="panel"><h2>Recent spans</h2><div class="scroll"><table class="traj"><tr><th>span</th><th>ms</th><th>status</th><th>trace</th></tr>${(await api("GET", "/meta/spans?limit=40")).map(x => `<tr><td>${esc(x.name)}</td><td>${x.ms}</td><td>${esc(x.status)}</td><td><code>${esc(x.trace_id.slice(0, 12))}</code></td></tr>`).join("")}</table></div></div>`;
+  const [m, spans] = await Promise.all([api("GET", "/meta"), api("GET", "/meta/spans?limit=40").catch(() => [])]);
+  const s = m.slo, al = m.alerts.alerts, breaker = ((m.llm.breaker || {}).state || "closed");
+  const win = (x) => `${x.requests} requests · ${x.errors} errors · p95 ${x.p95_ms ?? "n/a"} ms · burn ${x.availability_burn ?? "n/a"}`;
+  const workers = Object.entries(m.deadman.workers);
+  page(`
+  <div class="grid cols-4">
+    ${tile("Worker", m.worker_alert.firing ? "Alert firing" : "Healthy", workers.map(([k, v]) => `${esc(k)}: ${v.alive ? "alive" : "stale " + esc(v.age_seconds) + "s"}`).join(", ") || "no heartbeat yet", m.worker_alert.firing ? "bad" : "ok")}
+    ${tile("Model circuit breaker", breaker, "open means the rules reasoner is used", breaker === "closed" ? "ok" : "warn")}
+    ${tile("Outbox", `${m.outbox.depth}`, `ready · oldest ${esc(m.outbox.oldest_ready_age_seconds)}s · done ${esc(m.outbox.done)} · dead ${esc(m.outbox.dead)}`, m.outbox.dead ? "warn" : "info")}
+    ${tile("Own objective", (s.objective.availability * 100).toFixed(1) + "%", `${s.paging ? "paging" : "healthy"} · ${esc(m.instance)}`, s.paging ? "bad" : "ok")}
+  </div>
+  ${card("The platform's own traffic", `<div class="kv">
+      <div>Long window</div><div><code>${esc(win(s.long))}</code></div>
+      <div>Short window</div><div><code>${esc(win(s.short))}</code></div>
+      <div>Worker check</div><div>${esc(m.worker_alert.reason)}</div>
+      <div>Spans emitted</div><div><code>${esc(JSON.stringify(m.spans))}</code></div></div>`,
+    { req: "R13 · " + m.instance, right: `<button class="ghost sm" onclick="metaView()">Refresh</button>` })}
+  ${card("Alerts", `${Object.entries(m.alerts.rules).map(([k, r]) => `<div class="block"><b>${esc(r.title)}</b><div class="muted small">Condition: ${esc(r.condition)} · window: ${esc(r.window)} · recovery: ${esc(r.recovery)}</div>
+      <ul class="plain" style="margin-top:8px">${al.filter(a => a.alert === k).map(a => a.history.map(h => `<li>${chip(h.event, h.event === "alert_firing" ? "bad" : "ok")} ${esc(a.scope)} at ${esc(fmtTime(h.at))} (${esc(h.label)}): ${esc(h.note)}</li>`).join("")).join("") || `<li class="muted">No transitions yet</li>`}</ul></div>`).join("")}
+    <div class="row"><select id="replayS" aria-label="Scenario">${S.adv.map(o => `<option>${esc(o.id)}</option>`).join("")}</select><button class="ghost" onclick="alertReplay()">Replay alerts (1) and (3) for this scenario</button></div>`, { req: "14B" })}
+  ${card("Recent spans", `<div class="scroll"><table><tr><th>Span</th><th class="num">ms</th><th>Status</th><th>Trace</th></tr>${spans.map(x => `<tr><td><code>${esc(x.name)}</code></td><td class="num">${x.ms}</td><td>${chip(x.status, x.status === "ok" ? "ok" : "bad")}</td><td><code>${esc(String(x.trace_id).slice(0, 12))}</code></td></tr>`).join("") || `<tr><td colspan="4" class="muted">None yet</td></tr>`}</table></div>`, { req: "OpenTelemetry" })}`);
 }
 async function alertReplay() {
   try { await api("POST", `/meta/alerts/replay/${encodeURIComponent($("replayS").value)}`); metaView(); }
-  catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message}`, true); }
+  catch (e) { toastError(e); }
 }
+
+/* ============================================================ 4.11 Safety controls (R15, Section 19) */
+async function controlsView() {
+  const [c, ta, ready] = await Promise.all([
+    api("GET", "/control"), api("GET", "/telemetry/adapters").catch(() => null),
+    api("GET", "/ready").catch(e => e.body && e.body.dependencies ? e.body : null)]);
+  S.control = c; $("ksBanner").classList.toggle("show", !!c.kill_switch);
+  const levels = ["L0", "L1", "L2", "L3"], meaning = { L0: "observe only", L1: "suggest", L2: "act after approval", L3: "act inside the guards" };
+  const dep = (v) => v && typeof v === "object" ? `<div class="row">${Object.entries(v).map(([k, x]) => chip(`${k}: ${typeof x === "object" ? JSON.stringify(x) : x}`, x === "closed" || x === "ok" ? "ok" : "")).join("")}</div>` : esc(v);
+  page(`
+  <div class="grid cols-2">
+    ${card("Kill switch", `
+      <div class="row between"><div><div class="tile-val word" style="color:var(--${c.kill_switch ? "bad" : "ok"})">${c.kill_switch ? "ON — observe only" : "Off"}</div>
+        <div class="muted small">When on, every incident drops to L0: the platform watches and reports, and applies nothing.</div></div>
+        <button class="${c.kill_switch ? "ok-btn" : "danger"} lead" onclick="killSwitch(${!c.kill_switch})">${c.kill_switch ? "Release kill switch" : "Activate kill switch"}</button></div>`, { req: "R15" })}
+    ${ready ? card("Readiness", `<div class="kv"><div>Instance</div><div><code>${esc(ready.instance)}</code></div><div>Mode</div><div>${chip(ready.mode, ready.mode === "normal" ? "ok" : "warn")}</div>
+      ${Object.entries(ready.dependencies || {}).filter(([k]) => k !== "outbox").map(([k, v]) => `<div>${esc(k)}</div><div>${dep(v)}</div>`).join("")}</div>`, { req: "R17" }) : ""}
+  </div>
+  ${card("Autonomy by action", `<p class="muted small">${levels.map(l => `<code>${l}</code> ${meaning[l]}`).join(" · ")}. Actions not listed use <code>${esc(c.default_autonomy)}</code>. Every change needs a reason and is recorded.</p>
+    <div class="scroll"><table><tr><th>Action</th><th>Level</th><th>Meaning</th></tr>
+    ${Object.entries(c.autonomy).map(([act, lvl]) => `<tr><td><code>${esc(act)}</code></td><td><select data-auto="${esc(act)}" data-was="${esc(lvl)}" aria-label="Level for ${esc(act)}">${levels.map(l => `<option ${l === lvl ? "selected" : ""}>${l}</option>`).join("")}</select></td><td class="muted">${esc(meaning[lvl] || "")}</td></tr>`).join("")}</table></div>`, { req: "R15" })}
+  ${ta ? card("Telemetry paths", `<p class="muted small">Change which adapter answers each query port. No restart, no code change.</p>
+    <div class="scroll"><table><tr><th>Port</th><th>Adapter in use</th><th></th></tr>
+    ${Object.entries(ta.ports).map(([port, cur]) => { const opts = ADAPTERS.includes(String(cur)) ? ADAPTERS : [String(cur), ...ADAPTERS];
+      return `<tr><td><code>${esc(port)}</code></td><td><select id="swap_${esc(port)}" aria-label="Adapter for ${esc(port)}">${opts.map(a => `<option ${a === String(cur) ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></td><td><button class="ghost sm" onclick="swapPort('${esc(port)}')">Apply</button></td></tr>`; }).join("")}</table></div>
+    ${ta.backends ? `<p class="muted small" style="margin-top:10px">Backends: ${Object.entries(ta.backends).map(([k, v]) => `${esc(k)} <code>${esc(v)}</code>`).join(" · ")}</p>` : ""}`, { req: "Section 19" }) : ""}`);
+
+  document.querySelectorAll("[data-auto]").forEach(sel => sel.onchange = async () => {
+    const act = sel.dataset.auto, lvl = sel.value;
+    const ans = await askModal({ title: `Set ${act} to ${lvl}`, submitLabel: "Change autonomy", fields: [{ name: "reason", label: "Why", placeholder: "e.g. guardrail drill validated by the on-call", required: true }] });
+    if (ans) run("Autonomy changed", () => api("POST", "/control/autonomy", { ...who(), action: act, level: lvl, reason: ans.reason }));
+    else sel.value = sel.dataset.was;
+  });
+}
+async function killSwitch(on) {
+  const ans = await askModal({ title: (on ? "Activate" : "Release") + " the kill switch", submitLabel: on ? "Activate (drop to L0)" : "Release", submitClass: on ? "danger" : "ok-btn", fields: [{ name: "reason", label: "Reason for the audit trail", placeholder: "e.g. freeze during peak traffic", required: true }] });
+  if (ans) run("Kill switch " + (on ? "ON" : "off"), () => api("POST", "/control/kill-switch", { ...who(), on, reason: ans.reason }));
+}
+const swapPort = (port) => run("Telemetry path changed", () => api("POST", "/telemetry/adapters", { port, adapter: $("swap_" + port).value }));
+
 init();
 </script>
 </body>
