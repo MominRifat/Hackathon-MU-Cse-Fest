@@ -6,22 +6,21 @@ fixture data, so the contract is checked without Docker. Swapping a port is conf
 """
 import json
 import re
-from datetime import datetime, timedelta, timezone
 import threading
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from conftest import FIXTURES
 
 from chabagan.adapters.clock import ManualClock
 from chabagan.adapters.config_yaml import load_slis
-from chabagan.adapters.fixture.advanced import AdvancedFixtureSource
 from chabagan.adapters.fixture.loader import DEFAULT_FIXTURES
 from chabagan.adapters.telemetry_source import TelemetrySource, live_shift, load_telemetry_config
 from chabagan.core.pipeline import AnalysisSettings, run
 from chabagan.core.telemetry import Selector
-from conftest import FIXTURES
 
 SLIS, LADDER = load_slis()
 
@@ -96,7 +95,8 @@ class Stub(BaseHTTPRequestHandler):
             return self._send({"status": "success", "data": {"resultType": "streams", "result": streams}})
         if u.path == "/api/search":
             ids = sorted({s["traceId"] for rs in d["otlp"]["traces"]["resourceSpans"] for ss in rs["scopeSpans"]
-                          for s in ss["spans"] if int(q["start"]) <= int(s["startTimeUnixNano"]) // 10**9 <= int(q["end"])})
+                          for s in ss["spans"]
+                          if int(q["start"]) <= int(s["startTimeUnixNano"]) // 10**9 <= int(q["end"])})
             return self._send({"traces": [{"traceID": t} for t in ids]})
         m = re.fullmatch(r"/api/traces/([0-9a-f]+)", u.path)
         if m:

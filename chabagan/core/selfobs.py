@@ -394,4 +394,4 @@ class RequestLog:
         with self._lock:
             return {"instance": self.instance, "version": self.version,
                     "requests": [r for r in self.requests if r["at"] >= cut],
-                    "logs": [l for l in self.logs if l["at"] >= cut]}
+                    "logs": [row for row in self.logs if row["at"] >= cut]}

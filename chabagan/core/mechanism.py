@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Optional
 
 from chabagan.core.slo72 import increases
-from chabagan.core.telemetry import Grid, MeshContext, MetricsQuery, QueryBudget, Selector
+from chabagan.core.telemetry import MeshContext, MetricsQuery, QueryBudget, Selector
 
 POOL = "trafficPolicy.connectionPool."
 OUTLIER = "trafficPolicy.outlierDetection."

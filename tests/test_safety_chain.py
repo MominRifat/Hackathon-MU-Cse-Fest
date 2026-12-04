@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from conftest import FIXTURES
 
 from chabagan.adapters.config_yaml import load_slo
 from chabagan.adapters.fixture.loader import load_scenario
@@ -17,7 +18,6 @@ from chabagan.core.advisory import revert_preview
 from chabagan.core.attribution import ATTRIBUTED, DECLINED, attribute
 from chabagan.core.indicator import compute_from_requests
 from chabagan.core.safety import NEEDS_APPROVAL, PASS, REFUSE, build_context, evaluate
-from conftest import FIXTURES
 
 READINGS = pytest.mark.parametrize("corrected", [False, True], ids=["part1", "corrected"])
 
@@ -143,4 +143,4 @@ def test_approval_of_exact_action_releases_a_hold(slo, policy):
 
 def test_unknown_action_is_rejected():
     with pytest.raises(KeyError):
-        ProposedAction("rm_rf_cluster", target="x").kind
+        _ = ProposedAction("rm_rf_cluster", target="x").kind

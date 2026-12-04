@@ -1,11 +1,10 @@
 """HTTP adapter: the workflow and the Section 12 error contract over the wire."""
-import pytest
+from conftest import FIXTURES
 from fastapi.testclient import TestClient
 
 from chabagan.adapters.api.app import create_app
 from chabagan.adapters.clock import ManualClock
 from chabagan.bootstrap import build
-from conftest import FIXTURES
 
 SRE = {"actor": "nadia.rahman", "role": "sre-oncall"}
 IC = {"actor": "imran.k", "role": "incident-commander"}
@@ -129,4 +128,5 @@ def test_part2_endpoints_and_port_swap(tmp_path):
     assert "openslo/v1" in c.get("/slo/export", params={"format": "openslo"}).text
     assert_error(c.get("/advanced/Z/analysis"), 404, "NOT_FOUND")
     assert_error(c.post("/telemetry/adapters", json={"port": "metrics", "adapter": "influx"}), 422, "INVALID_INPUT")
-    assert c.post("/telemetry/adapters", json={"port": "traces", "adapter": "tempo"}).json()["ports"]["traces"] == "tempo"
+    switched = c.post("/telemetry/adapters", json={"port": "traces", "adapter": "tempo"}).json()
+    assert switched["ports"]["traces"] == "tempo"

@@ -154,6 +154,11 @@ class SqliteEventStore:
             except sqlite3.Error as exc:
                 raise Unavailable("the state store cannot be written", detail=str(exc)) from exc
             try:
+                # The key is checked before the status: a second submission of an applied action is a
+                # duplicate (answered as a replay), whatever state the first one has moved the incident to.
+                if idempotency is not None and cur.execute(
+                        "SELECT 1 FROM idempotency WHERE key = ?", (idempotency[0],)).fetchone():
+                    raise DuplicateKey(f"idempotency key {idempotency[0]!r} was already applied")
                 status = self._current_status(cur, incident_id)
                 if status != expected_status:
                     raise InvalidTransition(

@@ -1,0 +1,9 @@
+# Lint check (statement 14D):  python -m ruff check .
+line-length = 120
+target-version = "py312"
+extend-exclude = ["pset_final", "data"]
+
+[lint]
+# pyflakes, pycodestyle errors and warnings, import order, likely bugs
+select = ["E", "F", "W", "I", "B"]
+ignore = ["B008"]   # FastAPI declares query parameters as Query(...) defaults

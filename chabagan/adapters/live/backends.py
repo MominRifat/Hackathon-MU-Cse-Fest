@@ -25,7 +25,6 @@ from chabagan.adapters.otlp import logql, parse_spans, traceql
 from chabagan.core.resilience import CircuitBreaker
 from chabagan.core.telemetry import Grid, LogRec, QueryResult, Selector, Series
 
-
 REQUESTS: Counter = Counter()  # HTTP requests sent per backend base URL: the platform's own load (14C)
 
 

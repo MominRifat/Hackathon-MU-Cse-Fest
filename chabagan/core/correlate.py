@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 
 from chabagan.core.mechanism import service_of_cluster
 from chabagan.core.resilience import BackendUnavailable
 from chabagan.core.telemetry import QueryBudget, QueryBudgetExceeded, QueryResult, Selector, SpanRec, TelemetryPorts
 
-REQUEST_ID_KEYS = ("x-request-id", "http.request.header.x-request-id", "request_id", "x_request_id", "guid:x-request-id")
+REQUEST_ID_KEYS = ("x-request-id", "http.request.header.x-request-id", "request_id", "x_request_id",
+                   "guid:x-request-id")
 ALERT_MARKERS = ("ALERT firing", "alertname")
 
 
@@ -73,7 +74,7 @@ def correlate(ports: TelemetryPorts, start: datetime, end: datetime, budget: Que
 
     # ---- orphan CLIENT spans and partial traces (R7 faults: broken traceparent, split tail sampler)
     orphans, partial, never_arrived = [], [], []
-    for tid, group in by_trace.items():
+    for group in by_trace.values():
         ids = {s.span_id for s in group}
         for s in group:
             if s.kind == "CLIENT" and not s.parent_id:
@@ -196,6 +197,6 @@ def _telemetry_holes(spans: list[SpanRec], logs: list, start: datetime, end: dat
     times = sorted([s.start for s in spans] + [lg.time for lg in logs])
     if len(times) < 20:
         return {"detected": False, "note": "too few records to judge pipeline continuity"}
-    holes = [(a, b) for a, b in zip(times, times[1:]) if b - a >= threshold]
+    holes = [(a, b) for a, b in zip(times, times[1:], strict=False) if b - a >= threshold]
     busy = len(times) / max(1.0, (end - start).total_seconds() / 60)
     return {"detected": bool(holes) and busy > 5, "holes": [(a.isoformat(), b.isoformat()) for a, b in holes[:3]]}

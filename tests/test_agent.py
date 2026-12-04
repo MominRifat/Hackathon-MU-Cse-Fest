@@ -8,17 +8,18 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from conftest import FIXTURES
 
 from chabagan.adapters.clock import ManualClock
 from chabagan.adapters.fixture.source import FixtureScenarioSource
 from chabagan.adapters.reasoning.agent_rules import RulesReasoner
-from chabagan.adapters.reasoning.fault import DEFAULT as FAULTS, FaultReasoner
+from chabagan.adapters.reasoning.fault import DEFAULT as FAULTS
+from chabagan.adapters.reasoning.fault import FaultReasoner
 from chabagan.adapters.reasoning.llm import LLMReasoner
 from chabagan.bootstrap import build
-from chabagan.core.agent import Agent, Budgets
+from chabagan.core.agent import Agent
 from chabagan.core.errors import ActionRefused
 from chabagan.core.guardrails import scan_input, validate
-from conftest import FIXTURES
 
 SRE = ("nadia.rahman", "sre-oncall")
 IC = ("imran.k", "incident-commander")

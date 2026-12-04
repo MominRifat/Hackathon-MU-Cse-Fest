@@ -5,15 +5,16 @@ from datetime import datetime, timezone
 from http.server import HTTPServer
 
 import pytest
+from conftest import FIXTURES
+from test_port_contracts import Stub, _doc, _key
 
 from chabagan.adapters.clock import ManualClock
 from chabagan.adapters.config_yaml import load_slis
 from chabagan.adapters.telemetry_source import TelemetrySource, load_telemetry_config
+from chabagan.core.errors import InvalidInput
 from chabagan.core.failover import FailoverQuery, PathsExhausted
 from chabagan.core.pipeline import AnalysisSettings, run
 from chabagan.core.telemetry import QueryResult
-from conftest import FIXTURES
-from test_port_contracts import Stub, _doc, _key
 
 SLIS, LADDER = load_slis()
 DEAD = "http://127.0.0.1:9"  # nothing listens on the discard port
@@ -105,7 +106,7 @@ def test_backup_results_carry_their_provenance():
 
 def test_config_rejects_unknown_or_repeated_paths():
     src = _source("fixture")
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidInput):
         src.swap("metrics", "prometheus,influx")
     src.swap("metrics", "prometheus,fixture")
     assert src.ports["metrics"] == ["prometheus", "fixture"]

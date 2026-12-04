@@ -152,7 +152,8 @@ class LocalGitPullRequests:
                                   "changed the neighbouring lines; resolving it by hand risks undoing that commit"}
             diff = self._git(key, "diff", "--cached", "--stat").stdout.strip()
             self._git(key, "reset", "-q", "--hard")
-            return out | {"conflict": False, "detail": f"`git revert {sha}` applies cleanly ({diff.splitlines()[-1].strip()})"}
+            return out | {"conflict": False,
+                          "detail": f"`git revert {sha}` applies cleanly ({diff.splitlines()[-1].strip()})"}
         finally:
             self._git(key, "checkout", "-q", "-f", "main")
             self._git(key, "branch", "-q", "-D", "preview-revert", check=False)
@@ -263,7 +264,8 @@ class LocalGitPullRequests:
         if not (self._dir(key) / ".git").exists():
             return []
         out = self._git(key, "log", "--all", f"-{limit}", "--format=%h%x1f%an%x1f%ad%x1f%s", "--date=iso").stdout
-        return [dict(zip(("sha", "author", "date", "subject"), line.split("\x1f"))) for line in out.splitlines()]
+        return [dict(zip(("sha", "author", "date", "subject"), line.split("\x1f"), strict=False))
+                for line in out.splitlines()]
 
     def status(self) -> dict:
         try:

@@ -7,6 +7,7 @@ import json
 import subprocess
 
 import pytest
+from conftest import FIXTURES
 from fastapi.testclient import TestClient
 
 from chabagan.adapters.api.app import create_app
@@ -20,7 +21,6 @@ from chabagan.core.ports import ReasoningRequest, ReasoningUnavailable
 from chabagan.core.resilience import CircuitBreaker
 from chabagan.core.selfobs import eval_page_burn, eval_self_heal, eval_worker
 from chabagan.core.worker import Worker
-from conftest import FIXTURES
 
 SRE = ("nadia.rahman", "sre-oncall")
 IC = ("imran.k", "incident-commander")
@@ -78,7 +78,8 @@ def test_queued_action_is_applied_by_the_worker_once_with_notifications_in_the_s
     assert len(kinds(p, iid, "action_executed")) == 1
     replay = p.service.queue_execution(iid, key, *IC)  # after: answered from the stored outcome
     assert replay.get("replayed") and len(kinds(p, iid, "action_executed")) == 1
-    assert len(kinds(p, iid, "action_replayed")) == 1  # one effect, two records
+    # three submissions: one effect, and each duplicate on record (the one sent while it was still queued too)
+    assert len(kinds(p, iid, "action_replayed")) == 2
     stats = p.store.outbox_stats(p.clock.now())
     assert stats["depth"] == 0 and stats["by_status"]["done"].get("notify", 0) >= 1
 

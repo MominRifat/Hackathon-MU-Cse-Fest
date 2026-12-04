@@ -11,20 +11,26 @@ takeover, a pending approval, or a question to the operator.
 """
 from __future__ import annotations
 
-from contextlib import nullcontext
-
 import hashlib
 import json
 import time
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Mapping, Optional
 
-from chabagan.core.actions import CATALOG
 from chabagan.core.errors import DomainError
-from chabagan.core.guardrails import (BUDGET, CONTROL_ACTIONS, INPUT, POLICY, TOOL, Verdict, fingerprint, scan_input,
-                                      validate)
+from chabagan.core.guardrails import (
+    BUDGET,
+    CONTROL_ACTIONS,
+    INPUT,
+    POLICY,
+    Verdict,
+    fingerprint,
+    scan_input,
+    validate,
+)
 from chabagan.core.ports import Clock, Reasoner, ReasoningRequest, ReasoningUnavailable
 
 ROLE_BY_STATUS = {
@@ -78,7 +84,7 @@ class Agent:
 
     def _untrusted(self, incident_id: str) -> tuple[list[dict[str, Any]], list]:
         bundle = self.service.bundle_for(incident_id)
-        items = [(l.id, "log", l.message) for l in bundle.evidence.logs]
+        items = [(ln.id, "log", ln.message) for ln in bundle.evidence.logs]
         items += [(c.id, "commit message", c.message) for c in bundle.evidence.changes]
         items += [(s.id, "span attribute", " ".join(str(v) for v in s.attributes.values() if isinstance(v, str)))
                   for s in bundle.evidence.spans]
@@ -180,7 +186,8 @@ class Agent:
                     svc.record(incident_id, "processing_failed", self.actor, f"model unavailable: {exc}",
                                {"stage": "agent", "reasoner": self.reasoner.name, "input_digest": _digest(
                                    request.state), "manual_review": True})
-                    raise _Stop("model_unavailable", f"model unavailable ({exc}); input preserved, manual review")
+                    raise _Stop("model_unavailable",
+                                f"model unavailable ({exc}); input preserved, manual review") from exc
                 tokens += out.tokens_in + out.tokens_out
                 verdict: Verdict = validate(out.raw, svc.known_evidence_ids(incident_id),
                                             self.allowlist)
@@ -297,7 +304,8 @@ class Agent:
                 calls += 1
             except DomainError as exc:
                 guard.append({"layer": POLICY, "ok": False, "reason": f"{exc.code}: {exc.message}"})
-                return tool, args, f"held by the safety chain ({exc.code}): {exc.detail or exc.message}", calls + 1, None
+                held = f"held by the safety chain ({exc.code}): {exc.detail or exc.message}"
+                return tool, args, held, calls + 1, None
             guard.append({"layer": POLICY, "ok": True, "reason": "the safety chain allowed this exact action"})
             return tool, {**args, "dry_run_first": dry.get("note")}, \
                 f"{'replayed' if out.get('replayed') else 'applied'}: {out.get('before')} -> {out.get('after')}", \

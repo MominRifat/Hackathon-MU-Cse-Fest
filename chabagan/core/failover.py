@@ -62,7 +62,8 @@ class FailoverQuery:
                 with self._lock:
                     self.served[name] += 1
                 if i and isinstance(result, QueryResult):  # provenance: served by a backup path
-                    result = replace(result, note=(result.note + "; " if result.note else "") + f"via backup path {name}")
+                    lead = result.note + "; " if result.note else ""
+                    result = replace(result, note=lead + f"via backup path {name}")
                 return result
             raise PathsExhausted(self.port, f"all {len(self.paths)} paths failed: " + " | ".join(errors))
 

@@ -10,13 +10,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import FIXTURES
 from fastapi.testclient import TestClient
 
 from chabagan.adapters.api.app import create_app
 from chabagan.adapters.clock import ManualClock
 from chabagan.bootstrap import build
+from chabagan.core.errors import RecentHumanChange
 from chabagan.core.metrics import LATENCY_BUCKETS
-from conftest import FIXTURES
 
 ROOT = Path(__file__).resolve().parent.parent
 SRE = ("nadia.rahman", "sre-oncall")
@@ -99,7 +100,7 @@ def test_page_burn_clears_on_the_verified_value_and_actions_are_counted_by_outco
     p.service.plan(iid)
     step = p.service.get(iid)["plan"]["steps"][0]
     key = step["idempotency_key"]
-    with pytest.raises(Exception):  # a human changed it minutes ago: refused without approval
+    with pytest.raises(RecentHumanChange):  # a human changed it minutes ago: refused without approval
         p.service.execute(iid, key, "chabagan-agent", "platform")
     m, _ = scrape(c)
     assert one(m, "chabagan_actions_total", outcome="refused") >= 1
@@ -153,7 +154,7 @@ def test_own_requests_are_counted_and_every_exclusion_is_visible():
     # the histogram is cumulative, covers exactly the indicator's requests, and ends at +Inf == count
     buckets = sorted(((float(lab["le"]), v) for lab, v in m["chabagan_http_request_duration_seconds_bucket"]))
     assert [le for le, _ in buckets] == [*LATENCY_BUCKETS, float("inf")]
-    assert all(a[1] <= b[1] for a, b in zip(buckets, buckets[1:]))
+    assert all(a[1] <= b[1] for a, b in zip(buckets, buckets[1:], strict=False))
     assert buckets[-1][1] == one(m, "chabagan_http_request_duration_seconds_count") == 5
     assert types["chabagan_http_request_duration_seconds"] == "histogram"
     assert types["chabagan_sli_events_total"] == "counter" and types["chabagan_sli_burn_rate"] == "gauge" \

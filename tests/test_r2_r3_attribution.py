@@ -8,6 +8,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from conftest import ACCEPTANCE, FIXTURES
 
 from chabagan.adapters.config_yaml import load_slo
 from chabagan.adapters.fixture.loader import load_scenario
@@ -17,7 +18,6 @@ from chabagan.core.blast import SEV1, SEV2, assess
 from chabagan.core.burn import evaluate_ladder
 from chabagan.core.indicator import compute_from_requests
 from chabagan.core.ports import LogReading
-from conftest import ACCEPTANCE, FIXTURES
 
 CASES = {c["id"]: c for c in json.loads((ACCEPTANCE / "cases-part1.json").read_text(encoding="utf-8"))["cases"]}
 READINGS = pytest.mark.parametrize("corrected", [False, True], ids=["part1", "corrected"])
@@ -139,8 +139,8 @@ def test_rephrased_fault_changes_the_analysis(slo):
     def as_ejection(ev):
         spans = [replace(s, attributes={**s.attributes, "response_flags": "UH"}) if s.response_flags == "UO" else s
                  for s in ev.spans]
-        logs = [replace(l, message=l.message.replace("reset reason: overflow", "no healthy upstream"))
-                for l in ev.logs]
+        logs = [replace(ln, message=ln.message.replace("reset reason: overflow", "no healthy upstream"))
+                for ln in ev.logs]
         return replace(ev, spans=spans, logs=logs)
 
     _, before, _ = run("A", False, slo)

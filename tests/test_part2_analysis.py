@@ -2,19 +2,19 @@
 scenarios I-Q and the variants. Assertions are about mechanism and structure, never about a
 fixture's literal numbers, so a regenerated set (CHABAGAN_FIXTURES=<seed dir>) must pass too.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import pytest
+from conftest import FIXTURES
 
 from chabagan.adapters.clock import ManualClock
 from chabagan.adapters.config_yaml import load_slis
 from chabagan.adapters.fixture.advanced import AdvancedFixtureSource
 from chabagan.core.pipeline import AnalysisSettings, run
 from chabagan.core.resilience import BackendUnavailable, CircuitBreaker
-from chabagan.core.slo72 import evaluate_all, increases, openslo, prometheus_rules
-from chabagan.core.telemetry import QueryBudget, Selector, Series
-from conftest import FIXTURES
+from chabagan.core.slo72 import increases, openslo, prometheus_rules
+from chabagan.core.telemetry import Selector, Series
 
 SLIS, LADDER = load_slis()
 SRC = AdvancedFixtureSource(FIXTURES)

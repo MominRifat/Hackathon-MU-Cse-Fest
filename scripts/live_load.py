@@ -144,7 +144,7 @@ def main() -> None:
                    "-v", f"{work / 'prometheus.yml'}:/etc/chabagan/prometheus.yml:ro",
                    PROM_IMAGE, "--config.file=/etc/chabagan/prometheus.yml", "--storage.tsdb.path=/prometheus",
                    "--storage.tsdb.retention.time=30d")
-        for n, port in zip(names, (a.prom_port, a.replica_port)):
+        for n, port in zip(names, (a.prom_port, a.replica_port), strict=True):
             wait_ready(f"http://localhost:{port}/-/ready")
             print(f"prometheus -> http://localhost:{port} ({n}; docker rm -f {n} to stop)")
 

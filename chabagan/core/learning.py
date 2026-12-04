@@ -23,7 +23,6 @@ Corrections are reused, visibly:
 from __future__ import annotations
 
 import copy
-from datetime import datetime
 from typing import Any, Iterable, Mapping, Optional
 
 from chabagan.core.errors import Forbidden, InvalidInput
@@ -226,7 +225,8 @@ def pir_advanced(analysis: Mapping[str, Any], saga: Optional[Mapping[str, Any]],
     att, dec, ver = analysis.get("attribute") or {}, analysis.get("decide") or {}, analysis.get("verify") or {}
     lines = [f"# Post-incident review: {analysis['scenario']} - {analysis.get('title')}", "",
              "_Drafted by the platform from the analysis, the R11 saga and the alert history._", "",
-             "## Summary", f"- Attribution ({att.get('status')}, confidence {(att.get('confidence') or {}).get('label')}"
+             "## Summary",
+             f"- Attribution ({att.get('status')}, confidence {(att.get('confidence') or {}).get('label')}"
              f"): {att.get('summary')}", f"- Decision: {dec.get('recommendation')}"]
     if att.get("learned"):
         lines.append(f"- Ranking changed by correction {att['learned']['correction_id']} ({att['learned']['by']}): "

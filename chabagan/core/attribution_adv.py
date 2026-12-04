@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Optional
 
 from chabagan.core.actors import DEFAULT_BOT_PATTERNS, authorship
 from chabagan.core.mechanism import ErrorRow, Mechanism
@@ -148,7 +148,7 @@ def attribute(ports: TelemetryPorts, mechanisms: list[Mechanism], rows: list[Err
                                   "the 503s carry no UO/UH flag, the upstream produced them"})
                 continue
         elif relevant and is_mesh and c.object.endswith("/" + dest):
-            for f, p, v in c.fields:
+            for f, _p, _v in c.fields:
                 if f in mech.exact_fields:
                     score, fit, why = 3, "exact", f"{f} is the limit that produces '{mech.summary}'"
                     break

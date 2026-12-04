@@ -7,13 +7,13 @@ pass means the computation is right, not that it matches remembered values.
 import json
 
 import pytest
+from conftest import ACCEPTANCE, FIXTURES
 
 from chabagan.adapters.config_yaml import load_slo
 from chabagan.adapters.fixture.loader import load_scenario
 from chabagan.core.burn import error_budget, evaluate_ladder
 from chabagan.core.indicator import compare_paths, compute_from_metrics, compute_from_requests
 from chabagan.core.slo import FILL_CLEAN
-from conftest import ACCEPTANCE, FIXTURES
 
 CASES = json.loads((ACCEPTANCE / "cases-part1.json").read_text(encoding="utf-8"))["cases"]
 RULES = ("canary-route", "mesh-local-rate-limit", "retried-attempt")

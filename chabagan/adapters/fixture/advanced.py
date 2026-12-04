@@ -16,7 +16,7 @@ import re
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 from urllib.parse import quote
 
 from chabagan.adapters.fixture.loader import DEFAULT_FIXTURES

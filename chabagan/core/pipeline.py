@@ -20,12 +20,12 @@ from chabagan.core.attribution_adv import attribute, search_changes
 from chabagan.core.correlate import correlate
 from chabagan.core.failover import failover_records
 from chabagan.core.guardrails import scan_input
-from chabagan.core.mechanism import classify, envoy_stats, error_table
 from chabagan.core.learning import rerank
+from chabagan.core.mechanism import classify, envoy_stats, error_table
 from chabagan.core.recovery import assess
+from chabagan.core.resilience import BackendUnavailable
 from chabagan.core.slo import BurnTier
 from chabagan.core.slo72 import SliSpec, evaluate_all
-from chabagan.core.resilience import BackendUnavailable
 from chabagan.core.telemetry import QueryBudget, QueryBudgetExceeded, QueryResult, TelemetryPorts
 
 
@@ -82,7 +82,7 @@ def collect(ctx: Context) -> str:
     try:
         names = p.metrics.names()
     except Exception as exc:  # a dead metrics backend ends the chain: nothing can be evaluated
-        raise ChainEnded(f"metrics backend unavailable ({exc}); analysis stops in read-only mode")
+        raise ChainEnded(f"metrics backend unavailable ({exc}); analysis stops in read-only mode") from exc
     signals = {"metrics": {"series_names": len(names), "points": grid.points, "step_seconds": grid.step_seconds,
                            "from": grid.start.isoformat(), "to": grid.end.isoformat()}}
     for label, call in (("traces", lambda: p.traces.search(grid.end - timedelta(hours=1), grid.end)),
@@ -149,7 +149,7 @@ def attribute_stage(ctx: Context) -> str:
             for e in corr["evidence"] if e.get("source") == "log"]
     callers = {r.source for r in rows if r.source}
     slow = {}
-    for route, r in (corr.get("routes") or {}).items():
+    for r in (corr.get("routes") or {}).values():
         if r["slow"]:
             slow[r["service"]] = max(slow.get(r["service"], 0.0), r["max_ms"])
     # the slowest service that is not the edge service itself is the upstream to look at
@@ -194,7 +194,8 @@ def _blast(ctx: Context) -> dict:
             routes.setdefault(route, {"evidence": f"{r['slow']} slow / {r['errors']} failing of {r['spans']} "
                                                   f"{r['service']} spans (max {r['max_ms']} ms)"})
     merchants = [s["id"] for s in obs["slis"] if s["kind"] == "merchant" and s["firing"]]
-    callers = sorted({r["source"] for r in att["error_table"] if r["source"] and r["count"] > 3 * max(r["baseline"], 1)})
+    callers = sorted({r["source"] for r in att["error_table"]
+                      if r["source"] and r["count"] > 3 * max(r["baseline"], 1)})
     availability = any(s["kind"] == "availability" and s["firing"] for s in obs["slis"])
     scope = "routes" if routes and not availability else ("service" if availability else "none")
     out = {"scope": scope, "routes": routes, "merchants": merchants, "callers": callers,

@@ -20,8 +20,8 @@ from chabagan.core.advisory import revert_preview
 from chabagan.core.attribution import attribute
 from chabagan.core.blast import assess
 from chabagan.core.burn import error_budget, evaluate_ladder
-from chabagan.core.safety import build_context
 from chabagan.core.indicator import compare_paths, compute_from_metrics, compute_from_requests
+from chabagan.core.safety import build_context
 from chabagan.core.slo import FILL_POLICIES
 
 BST = timezone(timedelta(hours=6), "BST")
@@ -126,7 +126,8 @@ def main(argv=None) -> int:
     for u in attr.unresolved + attr.missing_evidence:
         print(f"  unresolved: {u}")
     for reading in attr.log_readings:
-        print(f"  log {reading.log_id} read by {reading.reader}: {reading.flag or 'not understood'} - {reading.rationale}")
+        print(f"  log {reading.log_id} read by {reading.reader}: {reading.flag or 'not understood'} - "
+              f"{reading.rationale}")
 
     blast = assess(by_req, tel.observations, ladder, attr, tel.metrics, sc.evidence, sc.scenario_context, slo)
     amp = blast.amplification

@@ -155,5 +155,5 @@ class HttpOwnTelemetry:
             requests += body.get("requests", [])
             logs += body.get("logs", [])
         requests.sort(key=lambda r: r["at"])
-        logs.sort(key=lambda l: l["at"])
+        logs.sort(key=lambda row: row["at"])
         return {"requests": requests, "logs": logs, "unreachable": missing}

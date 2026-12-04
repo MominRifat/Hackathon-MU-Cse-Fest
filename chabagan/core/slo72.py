@@ -135,8 +135,8 @@ def load_sli(spec: SliSpec, metrics: MetricsQuery, budget: Optional[QueryBudget]
         bad = collect(spec.bad)
     else:
         total = collect(spec.total)
-        bad = [None if t is None or g is None else max(0.0, t - g) for t, g in zip(total, good)]
-        good = [None if t is None or g is None else min(g, t) for t, g in zip(total, good)]
+        bad = [None if t is None or g is None else max(0.0, t - g) for t, g in zip(total, good, strict=False)]
+        good = [None if t is None or g is None else min(g, t) for t, g in zip(total, good, strict=False)]
     # a minute is "no data" for the indicator if any contributing series had no sample
     for i in range(n):
         if good[i] is None or bad[i] is None:
@@ -346,7 +346,8 @@ def scan_counters(metrics: MetricsQuery, names: tuple[str, ...] = (), budget: Op
                                "counted_increase": inc[i], "note": "counter reset: increase taken as the new value"})
             missing = [i for i in range(1, len(s.values)) if s.values[i] is None]
             if missing:
-                gaps.append({"series": s.name, "labels": dict(sorted(s.labels.items())), "from": grid.at(missing[0]).isoformat(),
+                gaps.append({"series": s.name, "labels": dict(sorted(s.labels.items())),
+                             "from": grid.at(missing[0]).isoformat(),
                              "points": len(missing)})
     order = lambda r: (r.get("at") or r.get("from"), r["series"], sorted(r["labels"].items()))  # noqa: E731
     resets.sort(key=order)

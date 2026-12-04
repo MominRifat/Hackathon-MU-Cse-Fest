@@ -13,8 +13,8 @@ refuses the agent identity for human decisions.
 from __future__ import annotations
 
 import time
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, Query, Request
@@ -291,8 +291,8 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
                                      "sample": [_obs(o) for o in tel.observations[:limit]]},
             "metric_series": [{"id": m.id, "name": m.source_name or m.name, "labels": dict(m.labels),
                                "value": m.value} for m in tel.metrics],
-            "log_lines": [{"id": l.id, "timestamp": l.timestamp.isoformat(), "service": l.service,
-                           "level": l.level, "message": l.message} for l in b.evidence.logs],
+            "log_lines": [{"id": ln.id, "timestamp": ln.timestamp.isoformat(), "service": ln.service,
+                           "level": ln.level, "message": ln.message} for ln in b.evidence.logs],
             "trace_spans": [{"id": s.id, "service": s.service, "status": s.http_status,
                              "response_flags": s.response_flags, "upstream": s.upstream} for s in b.evidence.spans],
         }

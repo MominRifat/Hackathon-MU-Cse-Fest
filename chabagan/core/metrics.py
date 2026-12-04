@@ -135,7 +135,7 @@ def request_families(stats: Mapping[str, Any], instance: str, service: str) -> l
     lat = Family("chabagan_http_request_duration_seconds", "histogram",
                  "Server-side duration of user requests (probes and meta routes excluded)")
     acc = 0
-    for le, n in zip(LATENCY_BUCKETS, stats["buckets"]):
+    for le, n in zip(LATENCY_BUCKETS, stats["buckets"], strict=True):
         acc += n
         lat.add(acc, "_bucket", instance=instance, le=f"{le:g}")
     lat.add(stats["count"], "_bucket", instance=instance, le="+Inf")

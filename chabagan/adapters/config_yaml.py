@@ -74,7 +74,7 @@ def load_slis(path: Optional[Path] = None):
     raw = load_raw(path)
     specs = []
     for s in raw.get("slis") or []:
-        sel = lambda key: tuple(Selector.parse(x) for x in s.get(key) or ())  # noqa: E731
+        sel = lambda key, s=s: tuple(Selector.parse(x) for x in s.get(key) or ())  # noqa: E731
         specs.append(SliSpec(
             id=str(s["id"]), service=str(s["service"]), kind=str(s.get("kind", "availability")),
             description=str(s.get("description", "")), good=sel("good"), bad=sel("bad"), total=sel("total"),

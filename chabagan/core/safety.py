@@ -169,7 +169,7 @@ def owning_controllers(change: Optional[ChangeEvent], ctx: SafetyContext) -> lis
 def controller_evidence(name: str, ctx: SafetyContext) -> tuple[str, ...]:
     ids = [m.id for m in ctx.metrics if m.name.startswith(f"{name}_")]
     if ctx.evidence is not None:
-        ids += [l.id for l in ctx.evidence.logs if name in l.service or "out-of-band" in l.message]
+        ids += [ln.id for ln in ctx.evidence.logs if name in ln.service or "out-of-band" in ln.message]
     return tuple(ids)
 
 

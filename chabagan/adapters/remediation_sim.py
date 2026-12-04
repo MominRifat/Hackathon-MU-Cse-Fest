@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Mapping, Optional
 
-from chabagan.core.actions import CATALOG, VIA_GIT, VIA_OUT_OF_BAND, ProposedAction
+from chabagan.core.actions import CATALOG, VIA_GIT, ProposedAction
 from chabagan.core.analysis import ScenarioBundle
 from chabagan.core.evidence import ChangeEvent
 from chabagan.core.indicator import compute_from_requests

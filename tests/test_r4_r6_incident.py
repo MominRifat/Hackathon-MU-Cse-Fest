@@ -7,6 +7,7 @@ assertion checks behaviour and values, never record ids.
 from pathlib import Path
 
 import pytest
+from conftest import FIXTURES
 
 from chabagan.adapters.clock import ManualClock
 from chabagan.adapters.config_yaml import load_slo
@@ -16,10 +17,18 @@ from chabagan.adapters.reasoning.rules import RulesLogInterpreter
 from chabagan.adapters.remediation_sim import SimulatedCluster, SimulatedClusterFactory
 from chabagan.adapters.store_sqlite import SqliteEventStore
 from chabagan.core.actions import LADDER, revert_actions
-from chabagan.core.errors import (ActionRefused, ApprovalRequired, Forbidden, InvalidInput, InvalidTransition,
-                                  NotFound, RecentHumanChange, Unavailable, VerificationRequired)
+from chabagan.core.errors import (
+    ActionRefused,
+    ApprovalRequired,
+    Forbidden,
+    InvalidInput,
+    InvalidTransition,
+    NotFound,
+    RecentHumanChange,
+    Unavailable,
+    VerificationRequired,
+)
 from chabagan.core.incident import IncidentService
-from conftest import FIXTURES
 
 SRE = ("nadia.rahman", "sre-oncall")
 IC = ("imran.k", "incident-commander")

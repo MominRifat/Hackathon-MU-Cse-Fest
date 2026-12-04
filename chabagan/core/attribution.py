@@ -51,11 +51,13 @@ MECHANISMS: dict[str, Mechanism] = {
     "UO": Mechanism("UO", "upstream connection-pool / pending-request overflow", ("connectionpool",), True, True,
                     "the caller's sidecar refused requests because a configured pool limit was reached; "
                     "the upstream itself is not down"),
-    "UH": Mechanism("UH", "no healthy upstream (outlier ejection or all hosts down)", ("outlierdetection",), False, True,
+    "UH": Mechanism("UH", "no healthy upstream (outlier ejection or all hosts down)", ("outlierdetection",), False,
+                    True,
                     "the caller had no healthy host left to send to"),
     "UT": Mechanism("UT", "deadline exceeded (504)", ("timeout",), True, True,
                     "the request ran past its configured deadline"),
-    "RL": Mechanism("RL", "mesh local rate-limit shedding (429)", ("token_bucket", "ratelimit", "rate_limit"), True, True,
+    "RL": Mechanism("RL", "mesh local rate-limit shedding (429)", ("token_bucket", "ratelimit", "rate_limit"), True,
+                    True,
                     "the edge limiter shed requests before the application saw them"),
     "URX": Mechanism("URX", "retry exhaustion", ("retries",), False, False,
                      "retries were exhausted; the retry policy amplifies an upstream failure, it does not cause it"),
@@ -136,7 +138,8 @@ class Attribution:
             c = self.change
             prefix = (f"correlated with {c.object_ref} {c.field} {c.previous_value} -> {c.current_value} "
                       f"(change {c.change_ref}); ")
-        return prefix + "not attributed: " + "; ".join(self.missing_evidence or self.unresolved or ["insufficient evidence"])
+        why = self.missing_evidence or self.unresolved or ["insufficient evidence"]
+        return prefix + "not attributed: " + "; ".join(why)
 
 
 # --------------------------------------------------------------------------- signals
@@ -375,7 +378,7 @@ def attribute(indicator: Optional[IndicatorResult], metrics: list[MetricSample],
         result.evidence["metrics"] = sorted(set(result.evidence["metrics"]) | {
             m.id for m in metrics if m.labels.get("pod") == pod or m.labels.get("deployment") == target})
         result.evidence["logs"] = sorted(set(result.evidence["logs"]) | {
-            l.id for l in evidence.logs if pod in l.message})
+            ln.id for ln in evidence.logs if pod in ln.message})
         if target in context.services:
             result.ruled_out.append(f"{target} as a whole: only one of its replicas is failing")
         return result

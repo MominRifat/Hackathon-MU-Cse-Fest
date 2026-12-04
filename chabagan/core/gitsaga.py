@@ -208,7 +208,8 @@ def build_plan(analysis: Mapping[str, Any], changes: list[ChangeRec], context: M
         "mode": "field-level", "edits": edits, "keeps": keeps, "plain_revert": plain,
         "controller": {"kind": kind, "name": ctrl.get("name") or ctrl.get("app"), "app": ctrl.get("app"),
                        "path": ctrl.get("path"), "self_heal": bool(ctrl.get("self_heal")),
-                       "interval_minutes": interval, "last_reconcile": reconciles[0].isoformat() if reconciles else None,
+                       "interval_minutes": interval,
+                       "last_reconcile": reconciles[0].isoformat() if reconciles else None,
                        "assumed_poll": kind == "argocd"},
         "sync_windows": windows, "bridge_patch": bridge, "predictions": predictions, "hold_minutes": hold,
         "steps": steps, "decision_time": decision_time.isoformat(),
@@ -452,7 +453,8 @@ class SagaService:
         if not todo:
             why = (s.abort or {}).get("reason") or (s.rejected or {}).get("note") or (s.failure or {}).get("reason")
             self._append(s, [NewEvent("saga_compensated", self.actor, "platform",
-                                      f"compensations ran in reverse order ({', '.join(s.compensated) or 'none needed'})"
+                                      "compensations ran in reverse order "
+                                      f"({', '.join(s.compensated) or 'none needed'})"
                                       f"; cause: {why}", {"compensated": s.compensated})], advance=False)
             return {"saga_id": s.saga_id, "status": "compensated"}
         name = todo[0]

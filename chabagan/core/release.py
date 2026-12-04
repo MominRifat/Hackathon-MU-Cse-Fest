@@ -312,9 +312,9 @@ class ReleaseService:
         window = Window(datetime.fromisoformat(cap["window"]["start"]), datetime.fromisoformat(cap["window"]["end"]))
         tel = telemetry_set(cap["requests"], window, s, release_id)
         new, old = image(s.service, st.to_version), image(s.service, st.from_version)
-        logs = [LogLine(f"{release_id}-LOG-{i:03d}", datetime.fromisoformat(l["at"]), s.service,
-                        str(l.get("level", "error")), str(l["message"]))
-                for i, l in enumerate(cap["logs"], 1)]
+        logs = [LogLine(f"{release_id}-LOG-{i:03d}", datetime.fromisoformat(row["at"]), s.service,
+                        str(row.get("level", "error")), str(row["message"]))
+                for i, row in enumerate(cap["logs"], 1)]
         spans = [TraceSpan(f"{release_id}-SPN-{i:03d}", str(r.get("id", i)), f"{i:016x}", None, s.service, "SERVER",
                            "ERROR", {"http.response.status_code": int(r["status"]), "subset": r.get("version"),
                                      "http.route": r.get("route"), "service.instance.id": r.get("instance")})

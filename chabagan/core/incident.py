@@ -17,22 +17,66 @@ from typing import Any, Mapping, Optional
 
 from chabagan.core.actions import ProposedAction
 from chabagan.core.advisory import revert_preview
-from chabagan.core.analysis import (Analysis, ScenarioBundle, analyse, attribution_record, blast_record, confirmed,
-                                    indicator_record)
+from chabagan.core.analysis import (
+    Analysis,
+    ScenarioBundle,
+    analyse,
+    attribution_record,
+    blast_record,
+    confirmed,
+    indicator_record,
+)
 from chabagan.core.attribution import ATTRIBUTED, KIND_CONFIG, KIND_UPSTREAM, KIND_WORKLOAD, Attribution
-from chabagan.core.errors import (ActionRefused, ApprovalRequired, DuplicateKey, Forbidden, InvalidInput,
-                                  InvalidTransition, NotFound, RecentHumanChange, Unavailable, VerificationPending,
-                                  VerificationRequired)
+from chabagan.core.errors import (
+    ActionRefused,
+    ApprovalRequired,
+    DuplicateKey,
+    Forbidden,
+    InvalidInput,
+    InvalidTransition,
+    NotFound,
+    RecentHumanChange,
+    Unavailable,
+    VerificationPending,
+    VerificationRequired,
+)
 from chabagan.core.indicator import compute_from_requests
-from chabagan.core.lifecycle import (ATTRIBUTED as S_ATTRIBUTED, ATTRIBUTING, AWAITING_APPROVAL, DETECTED, ESCALATED,
-                                     EXECUTING, NEEDS_REVIEW, PLANNING, RESOLVED, VERIFYING, IncidentState, fold)
-from chabagan.core.planner import Plan, PlanStep, build_plan, candidates
 from chabagan.core.learning import matching_plan_correction, plan_corrections
+from chabagan.core.lifecycle import ATTRIBUTED as S_ATTRIBUTED
+from chabagan.core.lifecycle import (
+    ATTRIBUTING,
+    AWAITING_APPROVAL,
+    DETECTED,
+    ESCALATED,
+    EXECUTING,
+    NEEDS_REVIEW,
+    PLANNING,
+    RESOLVED,
+    VERIFYING,
+    IncidentState,
+    fold,
+)
 from chabagan.core.notify import notifications_for
-from chabagan.core.ports import (AuditStore, Clock, LogInterpreter, NewEvent, ObservationPending, OutboxMessage,
-                                 RemediationFactory,
-                                 ScenarioSource)
-from chabagan.core.safety import AUTONOMY_LEVELS, REFUSE, SafetyContext, SafetyDecision, SafetyPolicy, build_context, evaluate
+from chabagan.core.planner import Plan, PlanStep, build_plan, candidates
+from chabagan.core.ports import (
+    AuditStore,
+    Clock,
+    LogInterpreter,
+    NewEvent,
+    ObservationPending,
+    OutboxMessage,
+    RemediationFactory,
+    ScenarioSource,
+)
+from chabagan.core.safety import (
+    AUTONOMY_LEVELS,
+    REFUSE,
+    SafetyContext,
+    SafetyDecision,
+    SafetyPolicy,
+    build_context,
+    evaluate,
+)
 from chabagan.core.slo import SLOConfig
 
 SEVERITIES = ("SEV-1", "SEV-2", "SEV-3")
@@ -167,6 +211,18 @@ class IncidentService:
         st.__dict__.update(st_new.__dict__)
         return written
 
+    def _record_replay(self, st: IncidentState, event: NewEvent) -> None:
+        """A replay record changes no state, so it must never be lost to a concurrent state change:
+        if the incident moved between the read and the write, reload and write it again."""
+        for attempt in range(5):
+            try:
+                self._append(st, [event])
+                return
+            except InvalidTransition:
+                if attempt == 4:
+                    raise
+                st.__dict__.update(self._state(st.incident_id).__dict__)
+
     def _state(self, incident_id: str) -> IncidentState:
         if not isinstance(incident_id, str) or not incident_id.strip():
             raise InvalidInput("incident id is required", detail="give an id such as INC-001")
@@ -270,7 +326,8 @@ class IncidentService:
         steps, reused = [], {}
         for s in plan.steps:
             a = s.action
-            c = matching_plan_correction(corrs, a.action, a.target, a.field, a.to_value, st.incident_id)                 if a.field else None
+            c = matching_plan_correction(corrs, a.action, a.target, a.field, a.to_value, st.incident_id) \
+                if a.field else None
             if c is None:
                 steps.append(s)
                 continue
@@ -419,7 +476,8 @@ class IncidentService:
                             for s in plan.steps], "skipped": list(plan.skipped), "basis": attr.summary}
         events: list[NewEvent] = [
             NewEvent("correction_reused", actor, role,
-                     f"{c['action']} {c['target']} {c['field']}: proposing {c['to_value']} instead of {c['from_value']} "
+                     f"{c['action']} {c['target']} {c['field']}: proposing {c['to_value']} instead of "
+                     f"{c['from_value']} "
                      f"because {c['actor']} corrected it on {c['incident']} ({c['reason']})",
                      {"original_key": c["original_key"], "key": k, "to_value": c["to_value"], "correction": c})
             for k, c in reused.items()]
@@ -565,9 +623,9 @@ class IncidentService:
         # 3. idempotency (before state: a replay after the incident moved on still gets the original outcome)
         original = self.store.idempotent_outcome(scoped_key(incident_id, key))
         if original is not None:
-            self._append(st, [NewEvent("action_replayed", actor, role,
-                                       f"duplicate submission of {key}; side effect not applied again",
-                                       {"idempotency_key": key, "original_outcome": dict(original)})])
+            self._record_replay(st, NewEvent("action_replayed", actor, role,
+                                             f"duplicate submission of {key}; side effect not applied again",
+                                             {"idempotency_key": key, "original_outcome": dict(original)}))
             return {**original, "replayed": True}
         d, lead = self._admit(st, step, key, actor, role)
         bundle, an = self._scenario(st.scenario)
@@ -658,14 +716,30 @@ class IncidentService:
         if self.store.idempotent_outcome(scoped_key(incident_id, key)) is not None:
             return self.execute(incident_id, key, actor, role)  # a replay: answered from the stored outcome
         if any(e.event_type == "action_queued" and e.data.get("idempotency_key") == key for e in st.events):
-            return {"queued": True, "idempotency_key": key, "already_queued": True, "status": st.status}
-        d, lead = self._admit(st, step, key, actor, role)
-        msg = OutboxMessage("action.execute", {"incident_id": incident_id, "idempotency_key": key, "actor": actor,
-                                               "role": role}, f"exec:{scoped_key(incident_id, key)}")
-        self._append(st, lead + [NewEvent("action_queued", actor, role,
-                                          f"{step['action']} on {step['target']} queued for the worker",
-                                          {"idempotency_key": key, "action": step["action"],
-                                           "target": step["target"]})], outbox=(msg,))
+            # a duplicate of a submission that is still waiting for the worker: recorded, not queued again
+            self._record_replay(st, NewEvent(
+                "action_replayed", actor, role, f"duplicate submission of {key} while it is queued; not queued again",
+                {"idempotency_key": key, "action": step["action"], "state": "queued"}))
+            return {"queued": True, "idempotency_key": key, "already_queued": True, "replayed": True,
+                    "status": st.status}
+        try:
+            d, lead = self._admit(st, step, key, actor, role)
+            msg = OutboxMessage("action.execute", {"incident_id": incident_id, "idempotency_key": key,
+                                                   "actor": actor, "role": role},
+                                f"exec:{scoped_key(incident_id, key)}")
+            self._append(st, lead + [NewEvent("action_queued", actor, role,
+                                              f"{step['action']} on {step['target']} queued for the worker",
+                                              {"idempotency_key": key, "action": step["action"],
+                                               "target": step["target"]})],
+                         idempotency=(f"queue:{scoped_key(incident_id, key)}", {"queued": True}), outbox=(msg,))
+        except (InvalidTransition, DuplicateKey):
+            # An identical submission through another instance committed first. If it queued or applied
+            # this key, this one is its duplicate; anything else is a real conflict and is reported.
+            now = self._state(incident_id)
+            if self.store.idempotent_outcome(scoped_key(incident_id, key)) is not None or any(
+                    e.event_type == "action_queued" and e.data.get("idempotency_key") == key for e in now.events):
+                return self.queue_execution(incident_id, key, actor, role)
+            raise
         return {"queued": True, "idempotency_key": key, "status": st.status}
 
     # ------------------------------------------------------------------ R6 verify, close, escalate

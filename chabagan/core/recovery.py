@@ -9,8 +9,8 @@ A controller that re-applies the bad revision after a manual fix is a silent reg
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Any, Optional
+from datetime import datetime
+from typing import Any
 
 from chabagan.core.mechanism import Mechanism, error_table
 from chabagan.core.slo72 import Evaluator, SliSpec, load_sli
@@ -41,7 +41,8 @@ def _removals(cause: ChangeRec, changes: list[ChangeRec]) -> tuple[list[dict], l
     return removals, regressions
 
 
-def assess(ports: TelemetryPorts, sli: SliSpec, attribution: dict, mechanisms: list[Mechanism], changes: list[ChangeRec],
+def assess(ports: TelemetryPorts, sli: SliSpec, attribution: dict, mechanisms: list[Mechanism],
+           changes: list[ChangeRec],
            budget: QueryBudget, hold_minutes: int = 5) -> dict:
     primary = attribution.get("primary")
     out: dict[str, Any] = {"cause_removed": False, "symptom_resolved": None, "hold_minutes": hold_minutes}

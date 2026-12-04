@@ -81,7 +81,7 @@ def load_scenario(scenario_id: str, corrected: bool = False, base: Optional[Path
     columns = req["columns"]
     observations = []
     for n, row in enumerate(req["rows"], start=1):
-        rec = dict(zip(columns, row))
+        rec = dict(zip(columns, row, strict=False))
         observations.append(
             RequestObservation(
                 id=f"REQ-{n:05d}",
@@ -130,18 +130,18 @@ def _opt_ts(text: Optional[str]) -> Optional[datetime]:
 def load_evidence(data: Mapping[str, Any]) -> EvidenceSet:
     logs = [
         LogLine(
-            id=l["id"],
-            timestamp=_ts(l["timestamp"]),
-            service=l["service"],
-            level=l.get("level", "info"),
-            message=l.get("message", ""),
-            trace_id=l.get("trace_id"),
-            response_flags=l.get("response_flags"),
-            upstream_cluster=l.get("upstream_cluster"),
-            reporter=l.get("reporter"),
-            request_id=l.get("request_id"),
+            id=ln["id"],
+            timestamp=_ts(ln["timestamp"]),
+            service=ln["service"],
+            level=ln.get("level", "info"),
+            message=ln.get("message", ""),
+            trace_id=ln.get("trace_id"),
+            response_flags=ln.get("response_flags"),
+            upstream_cluster=ln.get("upstream_cluster"),
+            reporter=ln.get("reporter"),
+            request_id=ln.get("request_id"),
         )
-        for l in data.get("log_lines", [])
+        for ln in data.get("log_lines", [])
     ]
     spans = [
         TraceSpan(

@@ -23,35 +23,35 @@ import yaml
 from chabagan.adapters.clock import SystemClock
 from chabagan.adapters.config_yaml import load_raw, load_slis, load_slo
 from chabagan.adapters.fixture.source import FixtureScenarioSource
-from chabagan.adapters.policy_yaml import load_agent_settings, load_policy, load_service_settings
-from chabagan.adapters.reasoning.agent_rules import RulesReasoner
-from chabagan.adapters.reasoning.fault import FaultReasoner
-from chabagan.adapters.reasoning.llm import LLMReasoner
-from chabagan.core.agent import Agent
-from chabagan.adapters.reasoning.rules import RulesLogInterpreter
-from chabagan.adapters.remediation_sim import SimulatedClusterFactory
-from chabagan.adapters.store_sqlite import SqliteEventStore
-from chabagan.adapters.telemetry_source import TelemetrySource
-from chabagan.core.pipeline import AnalysisSettings
-from chabagan.core.slo import BurnTier
-from chabagan.core.slo72 import SliSpec
 from chabagan.adapters.git_pr import LocalGitPullRequests
 from chabagan.adapters.gitops_sim import SimulatedGitOpsController
 from chabagan.adapters.notifier import build_notifier
 from chabagan.adapters.otel_export import OtlpSpanExporter
+from chabagan.adapters.policy_yaml import load_agent_settings, load_policy, load_service_settings
+from chabagan.adapters.reasoning.agent_rules import RulesReasoner
+from chabagan.adapters.reasoning.fault import FaultReasoner
 from chabagan.adapters.reasoning.guarded import BreakerReasoner
+from chabagan.adapters.reasoning.llm import LLMReasoner
+from chabagan.adapters.reasoning.rules import RulesLogInterpreter
+from chabagan.adapters.release_local import HttpOwnTelemetry, LocalProcessDeployer, fault_for
+from chabagan.adapters.release_remediation import OwnDeploymentFactory
+from chabagan.adapters.remediation_sim import SimulatedClusterFactory
+from chabagan.adapters.store_sqlite import SqliteEventStore
+from chabagan.adapters.telemetry_source import TelemetrySource
+from chabagan.core.agent import Agent
 from chabagan.core.errors import DomainError
 from chabagan.core.gitsaga import SagaService, SagaSettings
 from chabagan.core.incident import IncidentService
 from chabagan.core.learning import load_feedback
 from chabagan.core.notify import from_payload
+from chabagan.core.pipeline import AnalysisSettings
 from chabagan.core.pipeline import run as run_pipeline
 from chabagan.core.ports import Clock
 from chabagan.core.release import ReleaseService, ReleaseSettings, RoutedRemediation, RoutedScenarios
-from chabagan.adapters.release_local import HttpOwnTelemetry, LocalProcessDeployer, fault_for
-from chabagan.adapters.release_remediation import OwnDeploymentFactory
 from chabagan.core.resilience import CircuitBreaker
 from chabagan.core.selfobs import AlertBook, RequestLog, RequestStats, SpanRecorder, eval_worker
+from chabagan.core.slo import BurnTier
+from chabagan.core.slo72 import SliSpec
 from chabagan.core.worker import Permanent, Worker, WorkerSettings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -231,7 +231,8 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
                     runtime=rt, instance=instance, tracer=tracer, requests=RequestStats(clock),
                     objectives={str(k): float(v["objective"]) for k, v in (load_raw().get("services") or {}).items()
                                 if isinstance(v, dict) and "objective" in v},
-                    alerts=AlertBook(store, clock, stall_seconds=float(rt.get("meta", {}).get("worker_stall_seconds", 30)),
+                    alerts=AlertBook(store, clock,
+                                     stall_seconds=float(rt.get("meta", {}).get("worker_stall_seconds", 30)),
                                      age_seconds=float(rt.get("meta", {}).get("queue_age_seconds", 60))), git=git,
                     notifier=build_notifier(_path(rt.get("notify", {}).get("file") or "data/notifications.jsonl"),
                                             rt.get("notify", {}).get("webhook"),
@@ -256,7 +257,8 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
 
 def release_settings(r: dict, human_roles: tuple = ("sre-oncall", "incident-commander")) -> ReleaseSettings:
     d = ReleaseSettings()
-    return ReleaseSettings(service=str(r.get("service", d.service)), bake_seconds=float(r.get("bake_seconds", d.bake_seconds)),
+    return ReleaseSettings(service=str(r.get("service", d.service)),
+                           bake_seconds=float(r.get("bake_seconds", d.bake_seconds)),
                            min_requests=int(r.get("min_requests", d.min_requests)),
                            max_bakes=int(r.get("max_bakes", d.max_bakes)),
                            max_error_ratio=float(r.get("max_error_ratio", d.max_error_ratio)),
