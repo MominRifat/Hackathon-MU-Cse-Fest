@@ -14,10 +14,13 @@ from pathlib import Path
 
 from chabagan.adapters.config_yaml import load_slo
 from chabagan.adapters.fixture.loader import load_scenario
+from chabagan.adapters.policy_yaml import load_policy
 from chabagan.adapters.reasoning.rules import RulesLogInterpreter
+from chabagan.core.advisory import revert_preview
 from chabagan.core.attribution import attribute
 from chabagan.core.blast import assess
 from chabagan.core.burn import error_budget, evaluate_ladder
+from chabagan.core.safety import build_context
 from chabagan.core.indicator import compare_paths, compute_from_metrics, compute_from_requests
 from chabagan.core.slo import FILL_POLICIES
 
@@ -41,6 +44,7 @@ def main(argv=None) -> int:
     parser.add_argument("--service", default="payments-api")
     parser.add_argument("--objective", type=float, help="override the configured objective, e.g. 0.99")
     parser.add_argument("--fill", choices=FILL_POLICIES, help="override the long-window fill assumption")
+    parser.add_argument("--kill-switch", action="store_true", help="drop every action to L0 (observe only)")
     args = parser.parse_args(argv)
 
     slo = load_slo(args.service, args.config)
@@ -137,6 +141,22 @@ def main(argv=None) -> int:
           f"{_pct(amp.internal_error_rate)} of user requests; attempts per failed request "
           f"{amp.attempts_per_failed_request or 'n/a'}; load amplification "
           f"{_x(amp.load_amplification)} from {', '.join(amp.counter_ids) or 'no retry counters'}")
+
+    policy = load_policy(kill_switch=True if args.kill_switch else None)
+    sctx = build_context(sc.scenario_context, tel.metrics, sc.evidence)
+    preview = revert_preview(attr, policy, sctx)
+    if preview is not None:
+        print(f"\n== safety preview ({preview.basis}; advice only, nothing executed) ==")
+        print(f"  {preview.headline()}")
+        for d in preview.decisions:
+            print(f"  {d.action.action} via {d.action.kind.via} -> {d.verdict.upper()}  "
+                  f"[{d.action.kind.ladder_level}, {d.action.kind.idempotency}, "
+                  f"{'reversible' if d.action.kind.reversible else 'irreversible'}, "
+                  f"blast radius {d.action.effective_blast_radius}]")
+            for r in d.results:
+                if r.verdict != "pass" or r.evidence_ids:
+                    ev = f"  evidence: {', '.join(r.evidence_ids)}" if r.evidence_ids else ""
+                    print(f"    {r.guard:<20} {r.verdict:<15} {r.reason}{ev}")
     return 0
 
 

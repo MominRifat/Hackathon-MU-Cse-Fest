@@ -39,10 +39,14 @@ burn_rate_ladder:                 # fixed by the statement (Section 5, R1); both
 long_window_fill: assume_same_rate
 
 safety:
-  human_change_hold_minutes: 30
-  emergency_pattern: "^EMERGENCY-"
-  self_heal_controllers:
-    - { name: argocd, path: infra/mesh, self_heal: true }
+  human_change_hold_minutes: 30         # no auto-revert of a human change younger than this
+  emergency_pattern: "^EMERGENCY-"      # declared pattern; a message matching it is human-owned
+  bot_author_patterns: ["bot@", "-bot", "system:serviceaccount", "ci@"]   # authors that are not human principals
+  narrow_blast_radii: [route, object, service, none]   # namespace, cluster or wider needs approval
+  # Controllers are not declared here: they are discovered from telemetry
+  # (argocd_app_info{self_heal="true"}) and from the scenario context, so the
+  # platform never assumes self-heal is off because a config file says so.
+  self_heal_controllers: []
 
 timezone:
   store: UTC
