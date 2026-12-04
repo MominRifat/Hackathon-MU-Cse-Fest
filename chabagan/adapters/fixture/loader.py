@@ -73,7 +73,13 @@ def load_scenario(scenario_id: str, corrected: bool = False, base: Optional[Path
     path = directory / entry["file"]
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
+    return parse_scenario(data, scenario_id, entry.get("title", data.get("title", "")), path,
+                          "corrected" if corrected else "part1")
 
+
+def parse_scenario(data: Mapping[str, Any], scenario_id: str, title: str, path: Path, reading: str) -> Scenario:
+    """One compact scenario document (Appendix A.2 shape) as typed records. Shared by the shipped
+    fixtures and by documents an operator supplies (adapters/custom_source.py)."""
     start = _ts(data["window"]["start"])
     window = Window(start, _ts(data["window"]["end"]))
 
@@ -113,9 +119,9 @@ def load_scenario(scenario_id: str, corrected: bool = False, base: Optional[Path
     evidence = load_evidence(data)
     return Scenario(
         id=scenario_id,
-        title=entry.get("title", data.get("title", "")),
+        title=title,
         path=path,
-        reading="corrected" if corrected else "part1",
+        reading=reading,
         telemetry=TelemetrySet(window=window, observations=observations, metrics=metrics),
         raw=data,
         evidence=evidence,

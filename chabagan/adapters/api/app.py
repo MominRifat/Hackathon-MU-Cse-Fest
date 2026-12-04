@@ -24,8 +24,10 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from chabagan.adapters.api.auth import OperatorAuth, operators_from_env
+from chabagan.adapters.custom_source import FAILURES, MAX_REQUESTS
+from chabagan.adapters.custom_source import template as custom_template
 from chabagan.bootstrap import Platform, build
-from chabagan.core.errors import DomainError, NotFound, Unavailable
+from chabagan.core.errors import DomainError, InvalidInput, NotFound, Unavailable
 from chabagan.core.incident import scoped_key
 from chabagan.core.learning import calibration, load_feedback, pir_advanced, pir_incident, record_feedback
 from chabagan.core.metrics import Family, own_exclusion, request_families, service_families, work_families
@@ -44,6 +46,44 @@ class Actor(BaseModel):
 class OpenIncident(BaseModel):
     scenario: str = Field(min_length=1)
     actor: Optional[str] = None
+
+
+class CustomChange(BaseModel):
+    object_kind: str = Field(min_length=1, description="e.g. DestinationRule")
+    object_name: str = Field(min_length=1, description="e.g. ledger-service")
+    field: str = Field(min_length=1, description="e.g. trafficPolicy.connectionPool.tcp.maxConnections")
+    previous_value: Optional[str] = None
+    current_value: Optional[str] = None
+    author: Optional[str] = None
+    minutes_ago: float = Field(0, ge=0, description="how long before the end of the window it took effect")
+    message: str = ""
+    commit_sha: Optional[str] = None
+    repository: Optional[str] = None
+
+
+class CustomSummary(BaseModel):
+    """A few stated facts about an incident; the platform works the rest out from them."""
+    title: str = ""
+    total_requests: int = Field(ge=1, le=MAX_REQUESTS)
+    failed_requests: int = Field(ge=0)
+    other_failed: int = Field(0, ge=0, description="user-visible failures besides the canary or rate-limited ones")
+    window_minutes: int = Field(5, ge=1, le=60)
+    failure: str = Field("unknown", description="how the failures looked at the proxy: " + ", ".join(FAILURES))
+    upstream: str = "ledger-service"
+    route: str = "/v1/payments/charge"
+    pod: Optional[str] = None
+    retry_attempts: int = Field(2, ge=1, le=5)
+    self_heal: bool = Field(False, description="a self-healing GitOps controller watches the changed repository")
+    change: Optional[CustomChange] = None
+
+
+class CustomScenario(BaseModel):
+    """Exactly one of `summary` (stated facts) or `data` (a full compact scenario document)."""
+    actor: Optional[str] = None
+    role: Optional[str] = None
+    title: str = ""
+    summary: Optional[CustomSummary] = None
+    data: Optional[dict[str, Any]] = None
 
 
 class AttributionDecision(Actor):
@@ -114,6 +154,14 @@ class AutonomyChange(Actor):
     action: str = Field(min_length=1)
     level: Literal["L0", "L1", "L2", "L3"]
     reason: str = Field(min_length=1)
+
+
+class SloChange(Actor):
+    reason: str = Field(min_length=1)
+    objective: Optional[float] = Field(None, gt=0, lt=1, description="a fraction, e.g. 0.999")
+    exclusions: Optional[dict[str, bool]] = Field(None, description="rule id -> enabled")
+    long_window_fill: Optional[Literal["assume_same_rate", "assume_clean"]] = None
+    reset: bool = Field(False, description="go back to config/slo.yaml")
 
 
 class AgentRun(BaseModel):
@@ -283,21 +331,71 @@ def create_app(platform: Optional[Platform] = None,
     def scenarios():
         return plat().scenarios.list()
 
+    @app.get("/scenarios/custom")
+    def custom_scenarios():
+        """Telemetry operators supplied. Open an incident on one with POST /incidents {"scenario": "<id>"}."""
+        return plat().scenarios.custom()
+
+    @app.get("/scenarios/custom/template")
+    def custom_scenario_template():
+        """The failure types a summary may state, and a small document to edit and send back as `data`."""
+        return {"failure_types": {k: {"response_flag": v[0], "status": v[1]} for k, v in FAILURES.items()},
+                "max_requests": MAX_REQUESTS, "data": custom_template()}
+
+    @app.post("/scenarios/custom", status_code=201)
+    def add_custom_scenario(body: CustomScenario):
+        """Store operator-supplied telemetry as CUSTOM-<n>. Nothing is analysed or decided here."""
+        if (body.summary is None) == (body.data is None):
+            raise InvalidInput("send exactly one of summary or data",
+                               detail="summary: stated facts; data: a full compact scenario document")
+        src = plat().scenarios
+        if body.summary is not None:
+            return src.add_summary(body.summary.model_dump(exclude_none=True), body.actor)
+        return src.add_document(body.data, body.title, body.actor)
+
     @app.get("/services")
     def services(scenario: str = Query("A")):
         ctx = plat().scenarios.load(scenario).context
         return [{"id": s.id, "owner": s.owner, "edge_path": s.edge_path} for s in ctx.services.values()]
 
-    @app.get("/slo")
-    def slo():
-        s = plat().service.slo
+    def _slo_view() -> dict:
+        svc = plat().service
+        s, base = svc.effective_slo(), svc.slo
+        changes = [c for c in svc.control()["changes"] if c["type"] == "slo_changed"]
         return {"service": s.service, "objective": s.objective, "window_days": s.window_days,
                 "measured_at": s.measured_at, "long_window_fill": s.long_window_fill,
+                "budgeting_method": s.budgeting_method,
+                "overridden": (s.objective, s.long_window_fill, [r.enabled for r in s.exclusions]) != (
+                    base.objective, base.long_window_fill, [r.enabled for r in base.exclusions]),
+                "configured": {"objective": base.objective, "long_window_fill": base.long_window_fill,
+                               "exclusions": {r.id: r.enabled for r in base.exclusions}},
+                "changes": changes[-10:],
                 "exclusions": [{"id": r.id, "enabled": r.enabled, "match": dict(r.match),
                                 "metric_match": dict(r.metric_match or {})} for r in s.exclusions],
                 "burn_rate_ladder": [{"tier": t.tier, "long_seconds": t.long_seconds,
                                       "short_seconds": t.short_seconds, "factor": t.factor, "action": t.action}
                                      for t in s.ladder]}
+
+    @app.get("/slo")
+    def slo():
+        """The SLO in use: config/slo.yaml with the operator's latest settings applied."""
+        return _slo_view()
+
+    @app.post("/slo")
+    def change_slo(body: SloChange):
+        """Change the objective, exclusions or long-window assumption. No restart, no re-ingest: the same
+        stored telemetry is evaluated with the new settings from the next read on, on every instance."""
+        plat().service.set_slo(body.actor, body.role, body.reason, body.objective, body.exclusions,
+                               body.long_window_fill, body.reset)
+        return _slo_view()
+
+    @app.get("/slo/evaluate")
+    def slo_evaluate(scenario: str):
+        return plat().service.evaluate(scenario)
+
+    @app.get("/slo/budget")
+    def slo_budget():
+        return plat().service.budget_view()
 
     @app.get("/observations")
     def observations(scenario: str, limit: int = Query(50, ge=0, le=1000)):
@@ -604,7 +702,7 @@ def create_app(platform: Optional[Platform] = None,
         cached = getattr(p, "_metrics_cache", None)
         if cached is None or time.monotonic() - cached[0] >= ttl:
             views = [p.service.get(i) for i in p.service.incident_ids()]
-            slos = {**p.objectives, p.service.slo.service: p.service.slo.objective,
+            slos = {**p.objectives, p.service.slo.service: p.service.effective_slo().objective,
                     **{k: v.objective for k, v in p.service.slos.items()}}
             cached = (time.monotonic(), service_families(views, p.service.slo.ladder, slos),
                       {v["id"]: v["history"] for v in views}, {v["id"]: v["status"] for v in views})

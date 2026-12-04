@@ -410,6 +410,7 @@
   .field { margin-bottom: 14px; }
   .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 5px; }
   .field input, .field textarea, .field select { width: 100%; }
+  #appModal [hidden] { display: none !important; }
   #palette { width: min(620px, 94vw); margin-top: 12vh; }
   #palInput { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 16px 18px; font-size: 15px; box-shadow: none; }
   #palList { max-height: 46vh; overflow-y: auto; padding: 6px; }
@@ -451,6 +452,7 @@
       <button class="rail-link" data-nav="incidents"><svg class="i"><use href="#i-alert"/></svg>Incidents<span class="count" id="navCount" hidden></span></button>
       <div class="rail-group">Investigate</div>
       <button class="rail-link" data-nav="analysis"><svg class="i"><use href="#i-search"/></svg>Analysis</button>
+      <button class="rail-link" data-nav="slo"><svg class="i"><use href="#i-chart"/></svg>SLO and budget</button>
       <button class="rail-link" data-nav="sagas"><svg class="i"><use href="#i-git"/></svg>Git sagas</button>
       <div class="rail-group">Operate</div>
       <button class="rail-link" data-nav="platform"><svg class="i"><use href="#i-pulse"/></svg>Platform health</button>
@@ -698,6 +700,7 @@ const VIEWS = {
   overview:  { title: "Overview",        sub: "What is happening now and where to start",                       fn: () => overviewView() },
   incidents: { title: "Incidents",       sub: "Detect, attribute, plan, approve, verify, close",                fn: (a) => incidentsView(a) },
   analysis:  { title: "Analysis",        sub: "Part II: collect, observe, correlate, attribute, decide, verify", fn: (a) => analysisView(a) },
+  slo:       { title: "SLO and budget",  sub: "The objective and exclusions in use, changed here and recomputed from the same data", fn: (a) => sloView(a) },
   sagas:     { title: "Git sagas",       sub: "Remediation through pull requests, each step compensable",       fn: (a) => sagasView(a) },
   platform:  { title: "Platform health", sub: "The platform watching itself: its own objective, worker and alerts", fn: () => metaView() },
   releases:  { title: "Releases",        sub: "Rolling release and rollback of this application",              fn: () => releasesView() },
@@ -723,6 +726,7 @@ async function refresh() {
   await refreshList();
   if (S.view === "incidents" && current) render(await api("GET", "/incidents/" + current));
   else if (S.view === "controls") await controlsView();
+  else if (S.view === "slo") await sloView(S.arg);
 }
 
 /* ============================================================ 4.3 Start-up, health, inbox */
@@ -830,8 +834,93 @@ async function openScenarioId(sid) {
 function launcher() {
   askModal({ title: "Open a new incident", wide: true, readOnlyHtml: `
     <p class="muted" style="margin-top:0">Pick a scenario. The platform is given its raw telemetry and nothing else: it computes the indicator, looks for a cause and decides what is safe on its own.</p>
-    ${scenarioGrid(S.scenarios, "data-launch", "cols-2")}` });
+    ${scenarioGrid(S.scenarios, "data-launch", "cols-2")}
+    <h4>Your own data</h4>
+    <button type="button" class="pick" id="launchCustom"><span class="letter lg">U</span><span class="pick-text"><b>Enter your own incident data</b>
+    <span class="muted">Type the numbers and the change, or paste a telemetry document. The platform analyses it the same way.</span></span></button>` });
   document.querySelectorAll("#modalBody [data-launch]").forEach(b => b.onclick = () => { $("appModal").close(); openScenarioId(b.dataset.launch); });
+  $("launchCustom").onclick = () => { $("appModal").close(); customForm(); };
+}
+
+/* New incident from the operator's own data. Two ways in: a few stated facts, or a full telemetry document.
+   The form only collects; what the cause is and what is safe to do is worked out by the platform. */
+const CUSTOM_FAILURES = [
+  ["pool_overflow", "503 UO: connection pool or pending queue overflowed"],
+  ["no_healthy_upstream", "503 UH: no healthy upstream host"],
+  ["timeout", "504 UT: upstream request timed out"],
+  ["rate_limited", "429 RL: shed by the mesh rate limiter"],
+  ["canary", "503 from the canary subset only"],
+  ["retries", "503 URX: retries exhausted"],
+  ["pod_crash", "503 UC: one pod drops connections"],
+  ["upstream_error", "503 returned by the upstream itself"],
+  ["unknown", "Not known: only the counts"],
+];
+const CUSTOM_EXAMPLE = { cfTitle: "Ledger pool cap lowered", cfTotal: 30000, cfFailed: 4260, cfMinutes: 5, cfFailure: "pool_overflow", cfUpstream: "ledger-service",
+  cfKind: "DestinationRule", cfName: "ledger-service", cfField: "trafficPolicy.connectionPool.tcp.maxConnections", cfPrev: "200", cfCur: "20",
+  cfAuthor: "you@example.com", cfAgo: 4, cfMsg: "cap ledger upstream connections", cfSha: "" };
+function customForm() {
+  const f = (id, label, attrs = "", hint = "") => `<div class="field" id="${id}Box"><label for="${id}">${label}</label><input id="${id}" ${attrs}>${hint ? `<span class="muted small">${hint}</span>` : ""}</div>`;
+  const two = (a, b) => `<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">${a}${b}</div>`;
+  askModal({ title: "Open an incident from your own data", wide: true, readOnlyHtml: `
+    <div class="pills" style="margin-bottom:14px"><button type="button" class="on" id="cfTabFacts">Type the facts</button><button type="button" id="cfTabDoc">Paste a telemetry document</button></div>
+    <div id="cfFacts">
+      ${f("cfTitle", "Title", 'type="text" placeholder="What happened, in a few words"')}
+      ${two(f("cfTotal", "Requests in the window *", 'type="number" min="1" max="200000" required'), f("cfFailed", "Failed requests *", 'type="number" min="0" required'))}
+      ${two(f("cfMinutes", "Window (minutes)", 'type="number" min="1" max="60" value="5"', "Ends now."), `<div class="field"><label for="cfFailure">How the failures looked at the proxy</label><select id="cfFailure">${CUSTOM_FAILURES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>`)}
+      ${two(f("cfUpstream", "Upstream service being called", 'type="text" value="ledger-service"'), f("cfPod", "Failing pod *", 'type="text" placeholder="payments-api-7d9f8c6b5-x4k2p"') + f("cfOther", "Other failed requests", 'type="number" min="0" value="0"', "Failures that did not come from the canary or the limiter.") + f("cfRetries", "Retry attempts per request", 'type="number" min="1" max="5" value="2"'))}
+      <label class="row" style="gap:8px;margin:4px 0 12px"><input type="checkbox" id="cfHasChange" checked style="width:auto"> A configuration change went out before or during the window</label>
+      <div id="cfChange">
+        ${two(f("cfKind", "Object kind *", 'type="text" placeholder="DestinationRule"'), f("cfName", "Object name *", 'type="text" placeholder="ledger-service"'))}
+        ${f("cfField", "Field that changed *", 'type="text" placeholder="trafficPolicy.connectionPool.tcp.maxConnections"')}
+        ${two(f("cfPrev", "Value before", 'type="text"'), f("cfCur", "Value after", 'type="text"'))}
+        ${two(f("cfAuthor", "Changed by", 'type="text" placeholder="name@example.com"'), f("cfAgo", "Minutes before the end of the window", 'type="number" min="0" step="any" value="4"'))}
+        ${two(f("cfMsg", "Commit message", 'type="text"'), f("cfSha", "Commit id", 'type="text" placeholder="optional"'))}
+        <label class="row" style="gap:8px;margin:0 0 12px"><input type="checkbox" id="cfSelfHeal" style="width:auto"> A self-healing GitOps controller watches this repository</label>
+      </div>
+    </div>
+    <div id="cfDoc" hidden>
+      <p class="muted small" style="margin-top:0">The compact scenario shape: <code>window</code>, <code>context</code>, <code>request_observations</code>, <code>metric_series</code>, <code>log_lines</code>, <code>trace_spans</code>, <code>config_revisions</code>.</p>
+      <div class="row" style="margin-bottom:8px"><button type="button" class="ghost sm" id="cfTemplate">Load a small example to edit</button><input type="file" id="cfFile" accept=".json,application/json" style="flex:1"></div>
+      <div class="field"><textarea id="cfJson" rows="14" spellcheck="false" style="font-family:var(--mono, monospace);font-size:12px" placeholder='{ "window": { "start": "...", "end": "..." }, ... }'></textarea></div>
+    </div>
+    <div class="row" style="justify-content:space-between"><button type="button" class="ghost sm" id="cfExample">Fill example values</button><button type="submit" id="cfSubmit">Analyse and open the incident</button></div>` });
+  let mode = "facts";
+  const tab = (m) => { mode = m; $("cfFacts").hidden = m !== "facts"; $("cfDoc").hidden = m !== "doc"; $("cfExample").hidden = m !== "facts";
+    $("cfTabFacts").classList.toggle("on", m === "facts"); $("cfTabDoc").classList.toggle("on", m === "doc");
+    ["cfTotal", "cfFailed"].forEach(id => $(id).required = m === "facts"); };
+  const sync = () => { const k = $("cfFailure").value;
+    $("cfPodBox").hidden = k !== "pod_crash"; $("cfOtherBox").hidden = !["canary", "rate_limited"].includes(k); $("cfRetriesBox").hidden = k !== "retries";
+    $("cfChange").hidden = !$("cfHasChange").checked; };
+  $("cfTabFacts").onclick = () => tab("facts"); $("cfTabDoc").onclick = () => tab("doc");
+  $("cfFailure").onchange = sync; $("cfHasChange").onchange = sync; sync();
+  $("cfExample").onclick = () => { Object.entries(CUSTOM_EXAMPLE).forEach(([id, v]) => $(id).value = v); $("cfHasChange").checked = true; sync(); };
+  $("cfTemplate").onclick = async () => { try { $("cfJson").value = JSON.stringify((await api("GET", "/scenarios/custom/template")).data, null, 1); } catch (e) { toastError(e); } };
+  $("cfFile").onchange = async (e) => { const file = e.target.files[0]; if (file) $("cfJson").value = await file.text(); };
+  $("modalForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const v = (id) => $(id).value.trim(), num = (id) => Number($(id).value);
+    let body;
+    if (mode === "doc") {
+      try { body = { data: JSON.parse($("cfJson").value) }; }
+      catch (err) { return toast("Not valid JSON", err.message, true); }
+    } else {
+      const k = v("cfFailure"), summary = { title: v("cfTitle"), total_requests: num("cfTotal"), failed_requests: num("cfFailed"), window_minutes: num("cfMinutes") || 5, failure: k, upstream: v("cfUpstream") || "ledger-service" };
+      if (k === "pod_crash") summary.pod = v("cfPod");
+      if (k === "retries") summary.retry_attempts = num("cfRetries") || 2;
+      if (["canary", "rate_limited"].includes(k)) summary.other_failed = num("cfOther") || 0;
+      if ($("cfHasChange").checked) {
+        summary.change = { object_kind: v("cfKind"), object_name: v("cfName"), field: v("cfField"), previous_value: v("cfPrev"), current_value: v("cfCur"), author: v("cfAuthor") || null, minutes_ago: num("cfAgo") || 0, message: v("cfMsg"), commit_sha: v("cfSha") || null };
+        summary.self_heal = $("cfSelfHeal").checked;
+      }
+      body = { summary };
+    }
+    $("cfSubmit").disabled = true;
+    try {
+      const sc = await api("POST", "/scenarios/custom", { ...body, actor: who().actor });
+      $("appModal").close();
+      await openScenarioId(sc.id);
+    } catch (err) { toastError(err); if ($("cfSubmit")) $("cfSubmit").disabled = false; }
+  };
 }
 /* One scenario card. Lettered scenarios (A to Q) show their letter; named variants show a short tag (V1, V2 ...) and their id. */
 const isVariant = (s) => String(s.id).length > 2;
@@ -840,6 +929,7 @@ const isVariant = (s) => String(s.id).length > 2;
 function scenarioBadge(id, large) {
   id = String(id == null ? "" : id);
   if (id.length <= 2) return `<span class="letter ${large ? "lg" : ""}" title="Scenario ${esc(id)}">${esc(id)}</span>`;
+  if (id.startsWith("CUSTOM-")) return large ? `<span class="letter lg" title="Your own data, ${esc(id)}">U</span>` : `<span class="tag" title="Opened from data an operator supplied">${esc(id)}</span>`;
   if (!large) return `<span class="tag" title="Variant scenario ${esc(id)}">${esc(id)}</span>`;
   const n = S.adv.filter(isVariant).findIndex(v => v.id === id);
   return `<span class="letter lg" title="Variant scenario ${esc(id)}">${n >= 0 ? "V" + (n + 1) : "V"}</span>`;
@@ -863,6 +953,7 @@ function paletteItems() {
     ...Object.entries(VIEWS).map(([id, v]) => ({ label: v.title, hint: "View", run: () => go(id) })),
     ...S.scenarios.map(s => ({ label: `Open incident from scenario ${s.id}: ${s.title}`, hint: "Part I", run: () => openScenarioId(s.id) })),
     ...S.adv.map(s => ({ label: `Analyse scenario ${s.id}: ${s.title}`, hint: "Part II", run: () => go("analysis/" + encodeURIComponent(s.id)) })),
+    { label: "Open an incident from your own data", hint: "Your data", run: () => customForm() },
     ...S.list.slice().reverse().map(i => ({ label: `${i.id} · ${i.status.replace(/_/g, " ")} · ${i.summary || ""}`, hint: "Incident", run: () => go("incidents/" + i.id) })),
     { label: "Switch light / dark theme", hint: "Action", run: toggleTheme },
     { label: "Expire timed-out approvals", hint: "Action", run: () => $("expire").click() },
@@ -943,7 +1034,7 @@ async function overviewView() {
       <h2>${L.length ? "Welcome back." : "Start with one scenario."}</h2>
       <p>The platform reads raw telemetry, separates real user impact from noise, names the change that caused it or says it cannot, and acts only inside guardrails a human controls.</p>
     </div>
-    <div class="row"><button class="lead" onclick="launcher()">${icon("plus")}New incident</button><button class="lead ghost" onclick="go('analysis')">Run an analysis</button></div>
+    <div class="row"><button class="lead" onclick="launcher()">${icon("plus")}New incident</button><button class="lead ghost" onclick="customForm()">Use your own data</button><button class="lead ghost" onclick="go('analysis')">Run an analysis</button></div>
   </div>
 
   <div class="grid cols-4">
@@ -1563,6 +1654,78 @@ async function controlsView() {
     else sel.value = sel.dataset.was;
   });
 }
+/* ============================================================ SLO and budget (R1)
+   The settings in use (objective, exclusions, long-window assumption) and what the same stored telemetry
+   gives under them. Saving writes one audited control event; nothing is re-ingested and nothing restarts. */
+async function sloView(arg) {
+  const [slo, budget, custom] = await Promise.all([api("GET", "/slo"), api("GET", "/slo/budget").catch(() => []), api("GET", "/scenarios/custom").catch(() => [])]);
+  S.slo = slo;
+  const picks = [...S.scenarios.map(x => ({ id: x.id, title: x.title })), ...custom.map(x => ({ id: x.id, title: x.title }))];
+  const sel = picks.some(x => x.id === arg) ? arg : (picks.some(x => x.id === S.sloSel) ? S.sloSel : (picks[0] || {}).id);
+  S.sloSel = sel;
+  const ev = sel ? await api("GET", "/slo/evaluate?scenario=" + encodeURIComponent(sel)).catch(() => null) : null;
+  const peak = (e) => e ? Math.max(...e.burn.tiers.map(t => Math.max(t.long || 0, 0))) : null;
+  const was = S.sloWas && S.sloWas.scenario === sel ? S.sloWas : null;   /* the reading before the last save, same scenario */
+  const delta = (now, before, fmt) => was && before != null && fmt(before) !== fmt(now) ? `<span class="diff"><span class="was">${fmt(before)}</span>→<span class="now">${fmt(now)}</span></span>` : "";
+  const x1 = (v) => v == null ? "n/a" : v.toFixed(1) + "×";
+  const reading = ev ? `
+    <div class="grid cols-4">
+      ${tile("User-visible indicator", pct(ev.requests_path.sli), `${ev.requests_path.user_visible[0].toLocaleString()} failed of ${ev.requests_path.user_visible[1].toLocaleString()} · objective ${pct(ev.objective, 2)}`, ev.requests_path.sli >= ev.objective ? "ok" : "bad")}
+      ${tile("Peak burn rate", x1(peak(ev)), `${ev.burn.pages ? "paging at tier " + ev.burn.highest_tier : "not paging"} ${delta(peak(ev), was && peak(was), x1)}`, ev.burn.pages ? "bad" : "ok")}
+      ${tile("Error budget consumed", pct(ev.budget.consumed_fraction, 2), `${Math.round(ev.budget.failures_charged).toLocaleString()} of ${Math.round(ev.budget.allowed_failures).toLocaleString()} allowed ${delta(ev.budget.consumed_fraction, was && was.budget.consumed_fraction, v => pct(v, 2))}`, "warn")}
+      ${tile("Severity", ev.severity || "none", was && was.severity !== ev.severity ? `<span class="diff"><span class="was">${esc(was.severity)}</span>→<span class="now">${esc(ev.severity)}</span></span>` : "from the burn ladder", ev.severity === "SEV-1" ? "bad" : "info")}
+    </div>
+    <h4>Burn-rate ladder</h4>
+    <div class="scroll"><table><tr><th>Tier</th><th>Long window</th><th>Short window</th><th>Threshold</th><th>Verdict</th></tr>
+      ${ev.burn.tiers.map(t => `<tr><td>Tier ${t.tier}</td><td>${t.long == null ? "n/a" : t.long.toFixed(2) + "×"}</td><td>${t.short == null ? "n/a" : t.short.toFixed(2) + "×"}</td><td>${t.factor}×</td><td>${chip(t.fires ? "fires" : "quiet", t.fires ? "bad" : "ok")}</td></tr>`).join("")}</table></div>
+    <p class="muted small">Long-window fill: <code>${esc(ev.burn.fill_policy)}</code>. A tier fires only when both windows are over its threshold.</p>
+    <h4>What each exclusion rule removed</h4>
+    <div class="scroll"><table><tr><th>Rule</th><th>State</th><th>Requests removed</th><th>Failures removed</th></tr>
+      ${ev.exclusions.map(x => `<tr><td><code>${esc(x.rule)}</code></td><td>${chip(x.enabled ? "on" : "off", x.enabled ? "ok" : "warn")}</td><td>${x.removed_requests.toLocaleString()}</td><td>${x.removed_failures.toLocaleString()}</td></tr>`).join("")}</table></div>
+    <p class="muted small">Raw at the edge: ${ev.requests_path.raw[0].toLocaleString()} failed of ${ev.requests_path.raw[1].toLocaleString()}. Requests path and metrics path ${ev.paths_agree ? "agree" : "disagree: " + esc(ev.paths_detail)}.</p>` : `<div class="empty small">No scenario to evaluate.</div>`;
+
+  const cfg = `
+    <div class="field"><label for="sloObj">Objective (fraction)</label><input id="sloObj" type="number" min="0.5" max="0.99999" step="0.0001" value="${slo.objective}">
+      <span class="muted small">Configured in <code>config/slo.yaml</code>: ${slo.configured.objective}</span></div>
+    <div class="field"><label for="sloFill">Long window, when the data is shorter than it</label><select id="sloFill">
+      <option value="assume_same_rate" ${slo.long_window_fill === "assume_same_rate" ? "selected" : ""}>assume the same rate held (Part I)</option>
+      <option value="assume_clean" ${slo.long_window_fill === "assume_clean" ? "selected" : ""}>assume the rest was healthy (Section 17)</option></select></div>
+    <div class="field"><label>Exclusion rules</label>
+      ${slo.exclusions.map(x => `<label class="row" style="gap:8px;font-weight:400;margin:4px 0"><input type="checkbox" data-excl="${esc(x.id)}" ${x.enabled ? "checked" : ""} style="width:auto"> <code>${esc(x.id)}</code></label>`).join("")}</div>
+    <div class="field"><label for="sloWhy">Reason *</label><input id="sloWhy" type="text" placeholder="e.g. review with the canary counted"></div>
+    <div class="row"><button id="sloSave">Save and recompute</button>${slo.overridden ? `<button class="ghost" id="sloReset">Back to the configured values</button>` : ""}</div>
+    <p class="muted small" style="margin-top:12px">Saved as one audited event in the shared store, so every API instance uses it from its next read. Stored telemetry is not touched. Open incidents keep what was recorded at detection; their next plan and verification use these settings. The ladder thresholds (${slo.burn_rate_ladder.map(t => t.factor + "×").join(", ")}) are fixed by the statement. Budgeting method: <code>${esc(slo.budgeting_method)}</code>.</p>
+    ${slo.changes.length ? `<h4>Recent changes</h4>${slo.changes.slice().reverse().slice(0, 4).map(c => `<div class="small" style="margin:6px 0"><b>${esc(c.actor)}</b> <span class="muted">${esc(fmtTime(c.at))}</span><br>${c.data.reset ? "back to the configured values" : `objective ${esc(c.data.objective)} · ${esc(c.data.long_window_fill)} · on: ${esc(Object.entries(c.data.exclusions).filter(([, v]) => v).map(([k]) => k).join(", ") || "none")}`}<br><span class="muted">${esc(c.note)}</span></div>`).join("")}` : ""}`;
+
+  const cons = (b) => b && b.budget ? pct(b.budget.consumed_fraction, 2) : "n/a";
+  const rows = budget.slice().sort((a, b) => ((b.now && b.now.budget.consumed_fraction) || 0) - ((a.now && a.now.budget.consumed_fraction) || 0));
+  page(`
+  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+    <div style="flex:2 1 480px;min-width:0">
+      ${card("The same telemetry under the settings in use", `<div class="pills" style="margin-bottom:14px">${picks.map(x => `<button class="${x.id === sel ? "on" : ""}" title="${esc(x.title)}" onclick="S.sloWas=null;go('slo/${encodeURIComponent(x.id)}')">${x.id.length <= 2 ? `<b>${esc(x.id)}</b> ${esc(x.title)}` : esc(x.id)}</button>`).join("")}</div>${reading}`,
+        { req: "R1", right: slo.overridden ? chip("changed from the configured values", "warn") : chip("configured values", "ok") })}
+    </div>
+    <div style="flex:1 1 300px;min-width:0">${card("Configuration", cfg, { req: "R1" })}</div>
+  </div>
+  ${card("Which incidents consume the budget", rows.length ? `<div class="scroll"><table><tr><th>Incident</th><th>Scenario</th><th>Status</th><th>Recorded at detection</th><th>Under the settings in use</th><th>Pages now</th></tr>
+    ${rows.map(r => `<tr class="click" onclick="go('incidents/${esc(r.id)}')"><td><b>${esc(r.id)}</b></td><td>${scenarioBadge(r.scenario)}</td><td>${statusChip(r.status)}</td>
+      <td>${cons(r.recorded)} <span class="muted small">at ${r.recorded.objective == null ? "n/a" : pct(r.recorded.objective, 2)}</span></td>
+      <td>${r.now ? `<b>${cons(r.now)}</b> <span class="muted small">at ${pct(r.now.objective, 2)}</span>` : `<span class="muted">${esc(r.note || "n/a")}</span>`}</td>
+      <td>${r.now ? chip(r.now.burn.pages ? "tier " + r.now.burn.highest_tier : "no", r.now.burn.pages ? "bad" : "ok") : ""}</td></tr>`).join("")}</table></div>
+    <p class="muted small">Share of the ${esc(slo.window_days)}-day error budget each incident's window used. The recorded value is history and does not change.</p>` : `<div class="empty small">No incidents yet.</div>`)}
+  ${card("Latency, per-merchant and low-traffic indicators", `<p class="muted" style="margin:0">The 72-hour indicators (latency, one merchant, the payout route, scrape gaps and counter resets) are computed on the Analysis page. <button class="ghost sm" onclick="go('analysis')">Open Analysis</button></p>`, { req: "R8" })}`, !!was);
+
+  const send = async (body, label) => {
+    const why = $("sloWhy").value.trim();
+    if (!why) { toast("A reason is needed", "Say why the settings change; it goes into the audit trail.", true); $("sloWhy").focus(); return; }
+    try { await api("POST", "/slo", { ...who(), reason: why, ...body }); S.sloWas = ev; toast(label, "Recomputed from the same stored telemetry."); await sloView(sel); }
+    catch (e) { toastError(e); }
+  };
+  $("sloSave").onclick = () => send({ objective: Number($("sloObj").value), long_window_fill: $("sloFill").value,
+    exclusions: Object.fromEntries([...document.querySelectorAll("[data-excl]")].map(c => [c.dataset.excl, c.checked])) }, "Settings saved");
+  if ($("sloReset")) $("sloReset").onclick = () => send({ reset: true }, "Configured values restored");
+}
+
 async function killSwitch(on) {
   const ans = await askModal({ title: (on ? "Activate" : "Release") + " the kill switch", submitLabel: on ? "Activate (drop to L0)" : "Release", submitClass: on ? "danger" : "ok-btn", fields: [{ name: "reason", label: "Reason for the audit trail", placeholder: "e.g. freeze during peak traffic", required: true }] });
   if (ans) run("Kill switch " + (on ? "ON" : "off"), () => api("POST", "/control/kill-switch", { ...who(), on, reason: ans.reason }));

@@ -27,6 +27,21 @@ In the console: pick a scenario (A to H), press **Open incident**, and follow th
 incident: confirm the attribution, plan, approve, execute, verify, close. The actor and role at the top
 right decide what you are allowed to do.
 
+**Your own data.** An incident does not have to come from a shipped scenario. **Use your own data** on the
+overview (or **New incident**) takes either a few stated facts (requests, failures, how the failures looked at
+the proxy, the change that went out) or a full telemetry document in the fixture shape. It is stored as
+`CUSTOM-<n>` and goes through the same indicator, attribution, safety chain and verification as A to H.
+Over the API: `POST /scenarios/custom` with `summary` or `data`, then `POST /incidents {"scenario": "CUSTOM-001"}`;
+`GET /scenarios/custom/template` returns a small document to edit. For a summary the platform writes the
+records from the stated facts only, and marks the document `"source": "operator-input"`. Recovery after a
+remediation is still simulated, as for the fixtures (see Limits).
+
+**SLO and budget.** The page of that name shows the objective, exclusion rules and long-window assumption in
+use, and lets a named human change them with a reason (`POST /slo`). The change is one audited event in the
+shared store: nothing restarts, nothing is re-ingested, and the same stored telemetry is evaluated again on
+every instance (`GET /slo/evaluate?scenario=A`, `GET /slo/budget`). What an incident recorded at detection
+stays as history. The burn-ladder thresholds are fixed by the statement and are not editable.
+
 Command line view of the indicator for one scenario:
 
 ```bash

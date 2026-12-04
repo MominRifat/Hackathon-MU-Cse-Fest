@@ -4,6 +4,7 @@ Environment (no secrets here; model keys stay in .env for the LLM adapter):
     CHABAGAN_DB         SQLite file (default data/platform.db; ":memory:" for throwaway runs)
     CHABAGAN_CORRECTED  "1" to use fixtures/corrected (Section 17 reading)
     CHABAGAN_FIXTURES   a regenerated fixture directory (another --seed)
+    CHABAGAN_CUSTOM_DIR where operator-supplied telemetry is kept (default: custom-scenarios next to the store)
     CHABAGAN_KILL_SWITCH "1" drops every action to L0
     CHABAGAN_INSTANCE   this API instance's name (R17: api-1, api-2)
     CHABAGAN_WORKER     "embedded" (worker thread in this process) or "external" (python -m chabagan.worker)
@@ -22,6 +23,7 @@ import yaml
 
 from chabagan.adapters.clock import SystemClock
 from chabagan.adapters.config_yaml import load_raw, load_slis, load_slo
+from chabagan.adapters.custom_source import CustomScenarios
 from chabagan.adapters.fixture.source import FixtureScenarioSource
 from chabagan.adapters.git_pr import LocalGitPullRequests
 from chabagan.adapters.gitops_sim import SimulatedGitOpsController
@@ -71,7 +73,7 @@ def load_dotenv(path: Path = ROOT / ".env") -> None:
 @dataclass
 class Platform:
     service: IncidentService
-    scenarios: FixtureScenarioSource
+    scenarios: CustomScenarios   # the shipped fixtures, plus telemetry an operator supplies (CUSTOM-<n>)
     store: SqliteEventStore
     reading: str
     db_path: str
@@ -204,9 +206,12 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
     base = fixtures or (Path(os.environ["CHABAGAN_FIXTURES"]) if os.environ.get("CHABAGAN_FIXTURES") else None)
     slo = load_slo(service_name)
     store = SqliteEventStore(db)
-    scenarios = FixtureScenarioSource(corrected=corrected, base=base)
     policy = load_policy(kill_switch=True if _flag("CHABAGAN_KILL_SWITCH") else None)
     clock = clock or SystemClock()
+    custom_dir = os.environ.get("CHABAGAN_CUSTOM_DIR") or (
+        None if db == ":memory:" else str(Path(db).resolve().parent / "custom-scenarios"))
+    scenarios = CustomScenarios(FixtureScenarioSource(corrected=corrected, base=base),
+                                Path(custom_dir) if custom_dir else None, clock, slo.service, slo.measured_at)
     rt = load_runtime()
     settings = load_service_settings()
     settings = settings.__class__(**{**settings.__dict__, "reuse_corrections": bool(

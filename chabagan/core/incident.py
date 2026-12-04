@@ -30,6 +30,7 @@ from chabagan.core.attribution import ATTRIBUTED, KIND_CONFIG, KIND_UPSTREAM, KI
 from chabagan.core.errors import (
     ActionRefused,
     ApprovalRequired,
+    DomainError,
     DuplicateKey,
     Forbidden,
     InvalidInput,
@@ -146,7 +147,8 @@ class IncidentService:
         self.policy = policy
         self.interpreter = interpreter
         self.settings = settings
-        self._analyses: dict[str, tuple[ScenarioBundle, Analysis]] = {}
+        self._bundles: dict[str, ScenarioBundle] = {}
+        self._analyses: dict[tuple, tuple[ScenarioBundle, Analysis]] = {}
 
     # ------------------------------------------------------------------ control (kill switch, autonomy)
 
@@ -194,6 +196,84 @@ class IncidentService:
                           self.clock.now(), None)
         return self.control()
 
+    # ------------------------------------------------------------------ SLO settings (R1: no code change, no re-ingest)
+
+    def effective_slo(self) -> SLOConfig:
+        """The configured SLO with the operator's latest settings applied. The settings live in the control
+        stream, so every API instance on the same store computes with the same objective and exclusions."""
+        latest = None
+        for e in self.store.load(CONTROL):
+            if e.event_type == "slo_changed":
+                latest = e.data
+        if not latest or latest.get("reset"):
+            return self.slo
+        on = latest.get("exclusions") or {}
+        rules = tuple(replace(r, enabled=bool(on.get(r.id, r.enabled))) for r in self.slo.exclusions)
+        return replace(self.slo, objective=float(latest.get("objective", self.slo.objective)), exclusions=rules,
+                       long_window_fill=str(latest.get("long_window_fill", self.slo.long_window_fill)))
+
+    def set_slo(self, actor: str, role: str, reason: str, objective: Optional[float] = None,
+                exclusions: Optional[Mapping[str, bool]] = None, long_window_fill: Optional[str] = None,
+                reset: bool = False) -> SLOConfig:
+        """Change the objective, switch exclusion rules on or off, or change the long-window assumption.
+        A named human with a reason; recorded in the control stream. Stored telemetry is not touched:
+        the next evaluation of the same data simply uses the new settings."""
+        self._human(actor, role, "change the SLO settings")
+        if not reason:
+            raise InvalidInput("reason is required", detail="state why the SLO settings change")
+        self._require_store()
+        cur = self.effective_slo()
+        known = {r.id for r in self.slo.exclusions}
+        unknown = sorted(set(exclusions or {}) - known)
+        if unknown:
+            raise InvalidInput(f"unknown exclusion rule: {', '.join(unknown)}",
+                               detail=f"configured rules: {', '.join(sorted(known))}")
+        before = {"objective": cur.objective, "long_window_fill": cur.long_window_fill,
+                  "exclusions": {r.id: r.enabled for r in cur.exclusions}}
+        if reset:
+            data: dict[str, Any] = {"reset": True, "previous": before}
+        else:
+            after = {"objective": cur.objective if objective is None else objective,
+                     "long_window_fill": long_window_fill or cur.long_window_fill,
+                     "exclusions": {**before["exclusions"], **{k: bool(v) for k, v in (exclusions or {}).items()}}}
+            try:
+                replace(self.slo, objective=float(after["objective"]), long_window_fill=after["long_window_fill"])
+            except (TypeError, ValueError) as exc:
+                raise InvalidInput(str(exc), detail="objective is a fraction such as 0.999; long_window_fill is "
+                                   "assume_same_rate or assume_clean") from exc
+            if after == before:
+                raise InvalidInput("nothing changes", detail="the settings sent are the settings already in use")
+            data = {**after, "objective": float(after["objective"]), "previous": before}
+        self.store.append(CONTROL, [NewEvent("slo_changed", actor, role, reason, data)], self.clock.now(), None)
+        return self.effective_slo()
+
+    def evaluate(self, scenario_id: str) -> dict:
+        """The indicator, exclusions, burn ladder and budget of one scenario under the settings in use now."""
+        bundle, an = self._scenario(scenario_id)
+        return {"scenario": bundle.id, "title": bundle.title, **indicator_record(an),
+                "severity": an.blast.severity, "severity_reason": an.blast.severity_reason}
+
+    def budget_view(self) -> list[dict]:
+        """Per incident: what was recorded at detection, and the same telemetry under the settings in use now."""
+        rows = []
+        for iid in self.incident_ids():
+            st = self._state(iid)
+            rec = next((e.data for e in st.events if e.event_type == "indicator_computed"), {})
+            try:
+                now: Optional[dict] = self.evaluate(st.scenario)
+            except DomainError as exc:
+                now = None
+                note = exc.message
+            else:
+                note = ""
+            rows.append({"id": iid, "scenario": st.scenario, "status": st.status, "severity": st.severity,
+                         "recorded": {"objective": rec.get("objective"), "budget": rec.get("budget"),
+                                      "burn": rec.get("burn"), "sli": (rec.get("requests_path") or {}).get("sli")},
+                         "now": now and {"objective": now["objective"], "budget": now["budget"], "burn": now["burn"],
+                                         "sli": now["requests_path"]["sli"], "severity": now["severity"]},
+                         "note": note})
+        return rows
+
     # ------------------------------------------------------------------ plumbing
 
     def _require_store(self) -> None:
@@ -234,15 +314,19 @@ class IncidentService:
         return fold(incident_id, events)
 
     def _scenario(self, scenario_id: str) -> tuple[ScenarioBundle, Analysis]:
-        if scenario_id not in self._analyses:
-            bundle = self.scenarios.load(scenario_id)
-            self._analyses[scenario_id] = (bundle, analyse(bundle, self._slo(bundle), self.interpreter))
-        return self._analyses[scenario_id]
+        if scenario_id not in self._bundles:
+            self._bundles[scenario_id] = self.scenarios.load(scenario_id)
+        bundle = self._bundles[scenario_id]
+        slo = self._slo(bundle)  # the settings in use now: a changed objective recomputes, nothing is re-read
+        key = (scenario_id, slo.service, slo.objective, slo.long_window_fill, tuple(r.enabled for r in slo.exclusions))
+        if key not in self._analyses:
+            self._analyses[key] = (bundle, analyse(bundle, slo, self.interpreter))
+        return self._analyses[key]
 
     def _slo(self, bundle: ScenarioBundle) -> SLOConfig:
         """The SLO of the bundle's service. An unknown service is an error, never the default."""
         if not bundle.service or bundle.service == self.slo.service:
-            return self.slo
+            return self.effective_slo()
         if bundle.service not in self.slos:
             raise InvalidInput(f"no SLO is configured for service {bundle.service!r}",
                                detail="add it under services: in config/slo.yaml")
