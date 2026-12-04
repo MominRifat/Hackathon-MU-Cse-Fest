@@ -6,9 +6,16 @@ port has three adapters: rules (deterministic), llm, and fault (scenario R).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol
 
 from chabagan.core.evidence import LogLine
+from chabagan.core.lifecycle import HistoryEvent
+
+if TYPE_CHECKING:  # type hints only; no runtime import cycle
+    from chabagan.core.actions import ProposedAction
+    from chabagan.core.analysis import ScenarioBundle
+    from chabagan.core.model import TelemetrySet
 
 # Envoy response flags the platform distinguishes (Appendix B, Section 17 item 7).
 KNOWN_FLAGS = {"UO", "UH", "UT", "URX", "UC", "RL", "-"}
@@ -33,3 +40,70 @@ class LogInterpreter(Protocol):
 
     def read(self, line: LogLine) -> LogReading:  # pragma: no cover - interface
         ...
+
+
+@dataclass(frozen=True)
+class NewEvent:
+    event_type: str
+    actor: str
+    role: str
+    note: str
+    data: Mapping[str, Any]
+    to_status: Optional[str] = None
+
+
+class AuditStore(Protocol):
+    """Event store. append() is atomic: the events, their status check and an
+    optional idempotency record commit together or not at all."""
+
+    def append(self, incident_id: str, events: list[NewEvent], timestamp: datetime,
+               expected_status: Optional[str], idempotency: Optional[tuple[str, Mapping[str, Any]]] = None
+               ) -> list[HistoryEvent]: ...
+
+    def load(self, incident_id: str) -> list[HistoryEvent]: ...
+
+    def incident_ids(self) -> list[str]: ...
+
+    def idempotent_outcome(self, key: str) -> Optional[Mapping[str, Any]]: ...
+
+    def next_incident_id(self) -> str: ...
+
+    def healthy(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class ApplyResult:
+    applied: bool
+    before: Optional[str]
+    after: Optional[str]
+    note: str
+    simulated: bool = True
+
+
+class Remediation(Protocol):
+    """Applies an action (simulated cluster or Git pull request) and observes the result."""
+
+    name: str
+
+    def apply(self, action: "ProposedAction", dry_run: bool = False) -> ApplyResult: ...
+
+    def observe(self, seconds: float) -> "TelemetrySet": ...
+
+
+class RemediationFactory(Protocol):
+    """Builds the remediation target for one incident and replays what was already
+    applied to it (from the history), so a restart sees the same world."""
+
+    def __call__(self, bundle: "ScenarioBundle", applied: list[Mapping[str, Any]]) -> Remediation: ...
+
+
+class ScenarioSource(Protocol):
+    """Where an incident's telemetry comes from (fixtures, or the OTel stack in Part II)."""
+
+    def load(self, scenario_id: str) -> "ScenarioBundle": ...  # raises NotFound
+
+    def list(self) -> list[Mapping[str, Any]]: ...
+
+
+class Clock(Protocol):
+    def now(self) -> datetime: ...

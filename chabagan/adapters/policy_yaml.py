@@ -8,6 +8,7 @@ import yaml
 
 from chabagan.adapters.config_yaml import DEFAULT_PATH as SLO_PATH
 from chabagan.adapters.config_yaml import load_raw
+from chabagan.core.incident import ServiceSettings
 from chabagan.core.safety import AUTONOMY_LEVELS, SafetyPolicy
 
 AGENT_PATH = SLO_PATH.parent / "agent.yaml"
@@ -40,4 +41,22 @@ def load_policy(slo_path: Optional[Path] = None, agent_path: Optional[Path] = No
         default_autonomy=default,
         kill_switch=bool(autonomy.get("kill_switch", False)) if kill_switch is None else kill_switch,
         narrow_blast_radii=tuple(safety.get("narrow_blast_radii") or SafetyPolicy.narrow_blast_radii),
+    )
+
+
+def load_service_settings(agent_path: Optional[Path] = None) -> ServiceSettings:
+    raw = load_agent_raw(agent_path)
+    approvals = raw.get("approvals") or {}
+    verification = raw.get("verification") or {}
+    if approvals.get("on_timeout", "escalate") != "escalate":
+        raise ValueError("approvals.on_timeout must be 'escalate': the platform never auto-approves")
+    roles = tuple(str(r) for r in (approvals.get("approver_roles") or ServiceSettings.human_roles))
+    attempts = int(verification.get("max_remediation_attempts", ServiceSettings.max_remediation_attempts))
+    if attempts < 1:
+        raise ValueError("verification.max_remediation_attempts must be at least 1")
+    return ServiceSettings(
+        human_roles=roles,
+        verification_hold_seconds=float(verification.get("hold_seconds", ServiceSettings.verification_hold_seconds)),
+        max_remediation_attempts=attempts,
+        approval_timeout_minutes=float(approvals.get("timeout_minutes", ServiceSettings.approval_timeout_minutes)),
     )

@@ -35,3 +35,8 @@ budgets:                    # per incident unless stated
 approvals:
   timeout_minutes: 10
   on_timeout: escalate      # never auto-approve
+  approver_roles: [sre-oncall, incident-commander]   # who may confirm, approve, close, resume
+
+verification:
+  hold_seconds: 300               # the indicator must hold at its objective this long (R6)
+  max_remediation_attempts: 3     # then escalate instead of looping (scenario H)
