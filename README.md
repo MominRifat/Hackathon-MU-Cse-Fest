@@ -15,4 +15,4 @@ cd Hackathon-MU-Cse-Fest
 
 ## Team
 
-- Momin Rifat
+- Momin Rifat-Kamrul Hasan Siam-Montasim Kabir Mahin
