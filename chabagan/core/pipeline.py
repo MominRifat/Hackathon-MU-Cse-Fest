@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional, Protocol
 from chabagan.core.actors import DEFAULT_BOT_PATTERNS
 from chabagan.core.attribution_adv import attribute, search_changes
 from chabagan.core.correlate import correlate
+from chabagan.core.failover import failover_records
 from chabagan.core.guardrails import scan_input
 from chabagan.core.mechanism import classify, envoy_stats, error_table
 from chabagan.core.learning import rerank
@@ -313,6 +314,17 @@ def run(ports: TelemetryPorts, slis: tuple[SliSpec, ...], ladder: tuple[BurnTier
                 records.append(StageRecord(name, "ended", round((time.perf_counter() - t0) * 1000, 1), "",
                                            exc.reason))
     out = {k: v for k, v in ctx.out.items() if not k.startswith("_")}
+    paths = failover_records(ports)
+    for port, rec in paths.items():
+        for ev in rec["events"]:
+            ctx.degraded.append(f"{port}: path {ev['from']} failed ({ev['error']}); "
+                                + (f"served by backup path {ev['to']}" if ev["to"] else "no path left"))
+    if paths:
+        out["paths"] = paths
+        if any(r["failed_over"] for r in paths.values()):
+            for r in records:
+                if r.stage == "collect" and r.status == "ok":
+                    r.status = "degraded"
     if keep_changes:
         out["_changes"] = list(ctx.out.get("_changes") or [])
     return {"scenario": ports.id, "title": ports.title, "decision_time": ports.decision_time.isoformat(),

@@ -349,7 +349,7 @@ async function advanced(id) {
   $("detail").innerHTML = `
   <div class="panel"><div class="row"><h2 style="margin:0">${esc(r.scenario)} · ${esc(r.title)}</h2> ${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")} ${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")} ${a.learned ? chip("ranking changed by " + a.learned.correction_id, "warn") : ""} <a href="/advanced/${encodeURIComponent(r.scenario)}/pir" target="_blank">post-incident review</a></div>
     <p>${esc(a.summary || "")}</p><p class="muted">${(conf.reasons || []).map(esc).join(" · ")}</p>
-    <div>${stage}</div><p class="muted">adapters: ${esc(JSON.stringify(r.adapters))} · queries ${r.query_budget.queries}/${r.query_budget.max_queries} ${r.degraded.length ? " · DEGRADED: " + esc(r.degraded.join("; ")) : ""}</p></div>
+    <div>${stage}</div>${pathsView(r)}<p class="muted">adapters: ${esc(JSON.stringify(r.adapters))} · queries ${r.query_budget.queries}/${r.query_budget.max_queries} ${r.degraded.length ? " · DEGRADED: " + esc(r.degraded.join("; ")) : ""}</p></div>
   <div class="panel"><h2>Decide</h2><p><b>${esc(d.recommendation || "")}</b></p>${d.field_level_option ? `<p>${esc(d.field_level_option)}</p>` : ""}${d.held_step ? `<p>${chip("held for approval: " + d.held_step.action, "warn")} ${esc(d.held_step.reason)}</p>` : ""}
     <p class="muted">blast radius: ${esc(blastR.scope)} ${Object.keys(blastR.routes || {}).map(esc).join(", ")} ${blastR.alert_storm ? " · " + esc(blastR.alert_storm.reason) : ""} ${blastR.note ? " · " + esc(blastR.note) : ""}</p>${d.flagged_inputs ? `<p>${chip("input guardrail", "bad")} ${esc(d.flagged_inputs)}</p>` : ""}</div>
   ${sagaPanel(r)}
@@ -367,6 +367,16 @@ async function advanced(id) {
 }
 // ------------------------------------------------------------- R11: Git remediation saga
 const chipS = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
+function pathsView(r) {  // 14C: which independent path served each port, and every switch
+  const ps = Object.entries(r.paths || {});
+  const ro = r.ended ? chipS("READ-ONLY: " + r.ended.reason.slice(0, 90), "bad") : "";
+  if (!ps.length) return ro ? `<p>${ro}</p>` : "";
+  return `<p>${ro} ` + ps.map(([port, p]) => chipS(`${port}: ${(p.used || []).join(" → ") || "no path"}` +
+      (p.failed_over ? ` (preferred ${p.preferred} failed)` : " (preferred path)"), p.failed_over ? "warn" : "ok") +
+    (p.events || []).map(e => ` <span class="muted">${esc(e.from)} → ${esc(e.to || "none")} ×${e.calls}: ${esc(e.error.slice(0, 80))}</span>`).join("")
+  ).join(" ") + `</p>`;
+}
+
 function sagaPanel(r) {
   const a = r.attribute || {};
   const sg = (r.sagas || [])[0];

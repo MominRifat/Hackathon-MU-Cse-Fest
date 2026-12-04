@@ -16,6 +16,7 @@ import json
 import math
 import urllib.parse
 import urllib.request
+from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -25,7 +26,11 @@ from chabagan.core.resilience import CircuitBreaker
 from chabagan.core.telemetry import Grid, LogRec, QueryResult, Selector, Series
 
 
+REQUESTS: Counter = Counter()  # HTTP requests sent per backend base URL: the platform's own load (14C)
+
+
 def _get(base: str, path: str, params: dict, timeout: float) -> Any:
+    REQUESTS[base.rstrip("/")] += 1
     url = f"{base.rstrip('/')}{path}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "chabagan-ops/1"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - local, configured backends only

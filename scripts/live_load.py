@@ -11,8 +11,8 @@ timestamps is accepted but never found. The scenario is therefore loaded moved f
 number of grid steps (window end -> just before now):
 
   1. traces and logs, shifted, as OTLP/HTTP JSON to the Collector (the same path production data takes);
-  2. the 72 h counters, shifted, as OpenMetrics -> promtool blocks -> a Prometheus on :9091
-     (the stack's own Prometheus keeps scraping the Collector; backfilled blocks need their own TSDB);
+  2. the 72 h counters, shifted, as OpenMetrics -> promtool blocks -> a Prometheus on :9091 and an
+     independent replica on :9092 (14C failover; the stack's own Prometheus keeps scraping the Collector);
   3. the offset to data/live/shift.json, which the live adapters read (an Anti-Corruption Layer:
      they query at scenario time + shift and hand the core scenario time again).
 
@@ -98,6 +98,7 @@ def main() -> None:
     ap.add_argument("scenario", help="I..Q, or a variant name in fixtures/advanced/variants/")
     ap.add_argument("--collector", default="http://localhost:4318")
     ap.add_argument("--prom-port", type=int, default=9091)
+    ap.add_argument("--replica-port", type=int, default=9092)
     ap.add_argument("--fresh", action="store_true", help="new shift even if the last load is recent")
     ap.add_argument("--skip-metrics", action="store_true", help="traces and logs only")
     a = ap.parse_args()
@@ -124,23 +125,28 @@ def main() -> None:
 
     if not a.skip_metrics:
         work = LIVE / f"prom-{a.scenario}"
-        name = f"chabagan-prom-{a.scenario.lower()}"
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        names = [f"chabagan-prom-{a.scenario.lower()}", f"chabagan-prom-{a.scenario.lower()}-replica"]
+        for n in names:
+            subprocess.run(["docker", "rm", "-f", n], capture_output=True)
         if work.exists():
             docker("run", "--rm", "--user", "root", "-v", f"{work}:/w", "--entrypoint", "sh", PROM_IMAGE,
-                   "-c", "rm -rf /w/tsdb /w/counters.om")
+                   "-c", "rm -rf /w/tsdb /w/tsdb-replica /w/counters.om")
         work.mkdir(parents=True, exist_ok=True)
         # no scrape jobs: this TSDB holds only the scenario (not Prometheus' own metrics)
         (work / "prometheus.yml").write_text(PROM_CONFIG, encoding="utf-8", newline=chr(10))
         (work / "counters.om").write_text(openmetrics(doc, delta_s), encoding="utf-8", newline=chr(10))
-        docker("run", "--rm", "--user", "root", "-v", f"{work}:/w", "--entrypoint", "promtool", PROM_IMAGE,
-               "tsdb", "create-blocks-from", "openmetrics", "/w/counters.om", "/w/tsdb")
-        docker("run", "-d", "--name", name, "--user", "root", "-p", f"{a.prom_port}:9090",
-               "-v", f"{work / 'tsdb'}:/prometheus", "-v", f"{work / 'prometheus.yml'}:/etc/chabagan/prometheus.yml:ro",
-               PROM_IMAGE, "--config.file=/etc/chabagan/prometheus.yml", "--storage.tsdb.path=/prometheus",
-               "--storage.tsdb.retention.time=30d")
-        wait_ready(f"http://localhost:{a.prom_port}/-/ready")
-        print(f"prometheus -> http://localhost:{a.prom_port} ({name}; docker rm -f {name} to stop)")
+        docker("run", "--rm", "--user", "root", "-v", f"{work}:/w", "--entrypoint", "sh", PROM_IMAGE, "-c",
+               "promtool tsdb create-blocks-from openmetrics /w/counters.om /w/tsdb && cp -r /w/tsdb /w/tsdb-replica")
+        # two independent paths (14C): a primary and a replica, each with its own copy of the blocks
+        for n, tsdb, port in ((names[0], "tsdb", a.prom_port), (names[1], "tsdb-replica", a.replica_port)):
+            docker("run", "-d", "--name", n, "--user", "root", "-p", f"{port}:9090",
+                   "-v", f"{work / tsdb}:/prometheus",
+                   "-v", f"{work / 'prometheus.yml'}:/etc/chabagan/prometheus.yml:ro",
+                   PROM_IMAGE, "--config.file=/etc/chabagan/prometheus.yml", "--storage.tsdb.path=/prometheus",
+                   "--storage.tsdb.retention.time=30d")
+        for n, port in zip(names, (a.prom_port, a.replica_port)):
+            wait_ready(f"http://localhost:{port}/-/ready")
+            print(f"prometheus -> http://localhost:{port} ({n}; docker rm -f {n} to stop)")
 
     LIVE.mkdir(parents=True, exist_ok=True)
     shifts[a.scenario] = delta_s

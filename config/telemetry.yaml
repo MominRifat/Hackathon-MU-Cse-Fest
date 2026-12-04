@@ -1,14 +1,18 @@
 # CHA-BAGAN OPS AI - which adapter serves each query port (statement Section 19, "swap live").
 # Change one line (or set CHABAGAN_METRICS_ADAPTER=prometheus) and the same incident runs
 # against the live stack in pset_final/stack. No code changes.
+# A port may list independent paths in order of preference (14C failover), e.g.
+#   metrics: [prometheus, prometheus_replica, fixture]   or   CHABAGAN_METRICS_ADAPTER=prometheus,fixture
+# The next path is used automatically when one fails; if all fail, metrics analysis stops read-only.
 ports:
-  metrics: fixture   # fixture | prometheus   (PromQL)
+  metrics: fixture   # fixture | prometheus | prometheus_replica   (PromQL)
   logs: fixture      # fixture | loki         (LogQL)
   traces: fixture    # fixture | tempo        (TraceQL)
   changes: fixture   # fixture                (git, GitOps, Kubernetes audit, feature flags)
 
 backends:            # local, free; placeholders for your own stack
   prometheus: http://127.0.0.1:9090
+  prometheus_replica: http://127.0.0.1:9092   # an independent second path (scripts/live_load.py starts one)
   loki: http://127.0.0.1:3100
   tempo: http://127.0.0.1:3200
 

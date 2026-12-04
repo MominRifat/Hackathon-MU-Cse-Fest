@@ -4,8 +4,31 @@
     {
       "name": "chabagan-api",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "uvicorn", "chabagan.adapters.api.app:app", "--port", "8000"],
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "chabagan.adapters.api.app:app",
+        "--port",
+        "8000"
+      ],
       "port": 8000
+    },
+    {
+      "name": "chabagan-api-failover",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "chabagan.adapters.api.app:app",
+        "--port",
+        "8010"
+      ],
+      "port": 8010,
+      "env": {
+        "CHABAGAN_METRICS_ADAPTER": "prometheus,fixture",
+        "CHABAGAN_PROMETHEUS_URL": "http://127.0.0.1:9",
+        "CHABAGAN_DB": "data/failover-demo.db"
+      }
     }
   ]
 }

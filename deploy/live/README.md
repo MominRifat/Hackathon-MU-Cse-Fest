@@ -27,4 +27,30 @@ rest, so error spans and evidence ids are the same but there are fewer spans.
 | Backend series order changed which five gaps were reported | resets and gaps are sorted before they are cut |
 
 Reloading the same scenario within the hour reuses its offset, so Loki and Tempo deduplicate the second
-copy; `--fresh` forces a new one. `docker rm -f chabagan-prom-i` stops the extra Prometheus.
+copy; `--fresh` forces a new one. `docker rm -f chabagan-prom-i chabagan-prom-i-replica` stops the extra Prometheus servers.
+
+## Independent paths and failover (14C)
+
+`live_load.py` starts two independent Prometheus servers for the scenario: a primary on :9091 and a
+replica on :9092, each with its own copy of the blocks. A port lists its paths in order
+(`metrics: [prometheus, prometheus_replica, fixture]` in `config/telemetry.yaml`); `fixture` is the
+platform's own telemetry archive, which needs no network. `core/failover.py` tries them in order, each
+behind its own circuit breaker, and records every switch; the analysis output carries `paths` and the
+operator UI shows which path served each port.
+
+```powershell
+python scripts/failover_demo.py I    # stops the containers itself and starts them again at the end
+```
+
+Measured on this machine (scenario I, measured, raw output in `data/live/failover-I.json`):
+
+| Step | Metrics served by | Verdict | Platform load on the backends during one full analysis |
+|---|---|---|---|
+| both paths up | primary :9091 | attributed d41c9e0, pool_overflow | 43 requests to Prometheus, 17 to Tempo, 3 to Loki in 3.0 s |
+| primary stopped | replica :9092 (switch after 3 failed calls, then the breaker fails fast) | same | 3 to the dead primary, 43 to the replica |
+| primary and replica stopped | telemetry archive | same | 3 + 3 to the dead servers |
+| both stopped, no archive | none | analysis ends at collect, read-only | 2 + 2 |
+
+Bounded amplification: an analysis is capped at 80 budgeted queries (`analysis.max_queries`); one full
+cycle used 39, which is 63 HTTP requests across all backends (exemplar and trace lookups included),
+about 21 per second for 3 seconds, once per analysis, never a polling loop.
