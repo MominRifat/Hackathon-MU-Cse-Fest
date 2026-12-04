@@ -1,0 +1,49 @@
+# CHA-BAGAN OPS AI - SLO configuration (statement R1, Section 10).
+# Every value here is read at run time. Change the objective (e.g. 0.999 -> 0.99)
+# and the indicator, budget, burn rate and tiers recompute from the same stored
+# data, with no code change and no re-ingest.
+
+services:
+  payments-api:
+    edge_path: true
+    measured_at: gateway-edge     # the SLI is measured at the edge request path
+    objective: 0.999              # 99.9%
+    window_days: 30
+    budgeting_method: occurrences # occurrences | timeslices (Part II, R8)
+
+exclusions:                       # order matters: a request is charged to the first rule it matches
+  - id: canary-route
+    enabled: true
+    description: traffic matched by an active canary route
+    match: { is_canary: true }
+    metric_match: { rollout: canary }
+  - id: mesh-local-rate-limit
+    enabled: true
+    description: requests rejected by the mesh's local rate limiter (429, x-envoy-ratelimited)
+    match: { mesh_rejected: true }
+    metric_match: { status: "429" }
+  - id: retried-attempt
+    enabled: true
+    description: retried attempts of a request that already counts as failed
+    match: { attempt_number_gt: 1 }
+
+burn_rate_ladder:                 # fixed by the statement (Section 5, R1); both windows must burn
+  - { tier: 1, long: 1h, short: 5m,  factor: 14.4, action: page }
+  - { tier: 2, long: 6h, short: 30m, factor: 6,    action: page }
+  - { tier: 3, long: 1d, short: 2h,  factor: 3,    action: page }   # all four page in this challenge
+  - { tier: 4, long: 3d, short: 6h,  factor: 1,    action: page }
+
+# A 5-minute fixture holds no long window (Section 17 item 5). State the assumption:
+#   assume_same_rate - the observed rate held over the whole long window (Part I reading)
+#   assume_clean     - the unobserved part of the window was healthy (Section 17 reading)
+long_window_fill: assume_same_rate
+
+safety:
+  human_change_hold_minutes: 30
+  emergency_pattern: "^EMERGENCY-"
+  self_heal_controllers:
+    - { name: argocd, path: infra/mesh, self_heal: true }
+
+timezone:
+  store: UTC
+  display: "+06:00"               # Bangladesh Standard Time

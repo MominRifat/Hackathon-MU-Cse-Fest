@@ -1,0 +1,2 @@
+# Runtime dependencies (pinned for reproducibility, statement Section 14D)
+PyYAML==6.0.3
