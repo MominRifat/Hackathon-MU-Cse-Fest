@@ -61,12 +61,43 @@
   details summary { cursor: pointer; color: var(--muted); }
   .bar { height: 8px; background: var(--chip); border-radius: 4px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--bad); }
+  /* navigation, guidance and states */
+  header nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  header nav button, header nav a { background: transparent; color: var(--muted); border: 0; border-radius: 6px; padding: 6px 10px; text-decoration: none; font-size: 13px; cursor: pointer; }
+  header nav button:hover, header nav a:hover { background: var(--chip); color: var(--ink); }
+  header nav button.on { background: var(--chip); color: var(--accent); font-weight: 600; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  button { transition: filter .12s, background .12s; }
+  button:hover:not(:disabled) { filter: brightness(1.08); }
+  button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .panel h2 .tag, .tag { font-size: 10px; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; background: var(--chip); color: var(--muted); margin-left: 6px; vertical-align: 1px; text-transform: none; font-weight: 500; }
+  .stepno { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; margin-right: 6px; letter-spacing: 0; }
+  .next { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin: 8px 0 10px; background: var(--bg); }
+  .next.warn { border-left-color: var(--warn); } .next.ok { border-left-color: var(--ok); } .next.bad { border-left-color: var(--bad); }
+  .next b { display: block; margin-bottom: 2px; }
+  .lifecycle span.done { color: var(--ok); }
+  .guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px; }
+  .guide .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .guide .card b { display: block; margin-bottom: 4px; }
+  .list .count { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+  aside details.panel > summary { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+  aside details.panel[open] > summary { margin-bottom: 10px; }
+  .toast { border-left: 4px solid var(--ok); } .toast.err { border-left-color: var(--bad); }
 </style>
 </head>
 <body>
 <header>
-  <h1>CHA-BAGAN OPS AI</h1>
-  <span id="health" class="chip">checking…</span>
+  <div><h1>CHA-BAGAN OPS AI</h1><div class="sub">SLO-driven incident response with guardrails</div></div>
+  <span id="health" class="chip" role="status">checking…</span>
+  <nav aria-label="Views">
+    <button id="navHome" class="on" title="Incidents and how to start">Incidents</button>
+    <button id="navAdv" title="Part II: mechanism attribution over scenarios I-Q">Analysis</button>
+    <button id="navMeta" title="The platform's own SLO, worker, queue and alerts">Platform</button>
+    <button id="navRel" title="Rolling release and rollback of this application">Releases</button>
+    <button id="navSaga" title="Remediation through Git pull requests">Git sagas</button>
+    <a id="navGrafana" href="http://localhost:3001/d/chabagan-ops" target="_blank" rel="noopener" title="Live dashboard (needs deploy/observability running)">Dashboard ↗</a>
+    <a href="/docs" target="_blank" rel="noopener" title="OpenAPI reference">API ↗</a>
+  </nav>
   <div class="who">
     <label>Actor <input id="actor" value="nadia.rahman" size="13"></label>
     <label>Role
@@ -77,42 +108,43 @@
 <main>
   <aside>
     <div class="panel">
-      <h2>Inject / detect</h2>
-      <div class="row"><select id="scenario"></select><button id="open">Open incident</button></div>
-      <p class="muted" id="scenarioNote" style="margin:8px 0 0"></p>
+      <h2><span class="stepno">1</span>Replay a scenario</h2>
+      <div class="row"><select id="scenario" aria-label="Scenario" style="flex:1;min-width:0"></select><button id="open">Open incident</button></div>
+      <p class="muted" id="scenarioNote" style="margin:8px 0 0;font-size:12px">The platform reads the scenario's telemetry and decides for itself what is wrong.</p>
     </div>
     <div class="panel">
-      <h2>Agent control (human)</h2>
-      <div class="row"><span id="ks" class="chip">kill switch …</span><button id="ksBtn" class="danger">Kill switch</button></div>
-      <div class="row" style="margin-top:8px">
-        <select id="autoAction"></select>
-        <select id="autoLevel"><option>L0</option><option>L1</option><option>L2</option><option>L3</option></select>
-        <button class="ghost" id="autoBtn">Set level</button>
-      </div>
-      <p class="muted" id="autoNote" style="margin:6px 0 0;font-size:12px"></p>
-    </div>
-    <div class="panel">
-      <h2>Part II analysis (I-Q, variants)</h2>
-      <div class="row"><select id="adv"></select><button id="advRun">Analyse</button></div>
-      <p class="muted" id="advNote" style="margin:6px 0 0;font-size:12px"></p>
-    </div>
-    <div class="panel">
-      <h2>Platform itself (R13, R17)</h2>
-      <div class="row"><button id="metaBtn">Meta view</button><button id="sagaList" class="ghost">Git sagas</button><button id="relBtn" class="ghost">Releases</button></div>
-      <p class="muted" id="metaNote" style="margin:6px 0 0;font-size:12px"></p>
-    </div>
-    <div class="panel">
-      <h2>Incidents</h2>
+      <h2><span class="stepno">2</span>Incidents</h2>
       <div class="row" style="margin-bottom:8px">
-        <select id="filter"><option value="">all statuses</option></select>
-        <button class="ghost" id="expire" title="escalate approvals that timed out">Expire approvals</button>
+        <select id="filter" aria-label="Filter by status"><option value="">all statuses</option></select>
+        <button class="ghost" id="expire" title="Escalate approvals that have timed out">Expire approvals</button>
       </div>
       <div class="list" id="list"></div>
     </div>
+    <div class="panel">
+      <h2>Advanced analysis <span class="tag">Part II</span></h2>
+      <div class="row"><select id="adv" aria-label="Advanced scenario" style="flex:1;min-width:0"></select><button id="advRun">Analyse</button></div>
+      <p class="muted" id="advNote" style="margin:6px 0 0;font-size:12px"></p>
+    </div>
+    <div class="panel">
+      <h2>Platform itself <span class="tag">R13 · R17 · 14A</span></h2>
+      <div class="row"><button id="metaBtn" class="ghost">Health and alerts</button><button id="sagaList" class="ghost">Git sagas</button><button id="relBtn" class="ghost">Releases</button></div>
+      <p class="muted" id="metaNote" style="margin:6px 0 0;font-size:12px"></p>
+    </div>
+    <details class="panel" id="controlPanel">
+      <summary>Agent controls (human only)</summary>
+      <div class="row"><span id="ks" class="chip">kill switch …</span><button id="ksBtn" class="danger">Kill switch</button></div>
+      <p class="muted" style="margin:6px 0;font-size:12px">The kill switch drops every action to observe-only. Autonomy is set per action: L0 observe, L1 suggest, L2 act with approval, L3 act within guardrails.</p>
+      <div class="row">
+        <select id="autoAction" aria-label="Action"></select>
+        <select id="autoLevel" aria-label="Autonomy level"><option>L0</option><option>L1</option><option>L2</option><option>L3</option></select>
+        <button class="ghost" id="autoBtn">Set level</button>
+      </div>
+      <p class="muted" id="autoNote" style="margin:6px 0 0;font-size:12px"></p>
+    </details>
   </aside>
-  <section id="detail"><div class="panel muted">Open an incident or pick one from the list.</div></section>
+  <section id="detail" aria-live="polite"></section>
 </main>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="alert"></div>
 <script>
 const STATUSES = ["DETECTED","ATTRIBUTING","ATTRIBUTED","NEEDS_REVIEW","PLANNING","AWAITING_APPROVAL","EXECUTING","VERIFYING","RESOLVED","ESCALATED"];
 const $ = (id) => document.getElementById(id);
@@ -137,6 +169,51 @@ async function run(label, fn) {
   catch (e) { const b = e.body || {}; toast(`${e.status || ""} ${b.error || "error"}`, `${b.message || e.message}${b.detail ? " — " + b.detail : ""}${b.state ? " [state: " + b.state + "]" : ""}`, true); await refresh(); }
 }
 
+const NEXT = {
+  DETECTED: ["", "Detected", "The platform is computing the indicator and correlating evidence."],
+  ATTRIBUTING: ["", "Attributing", "The platform is correlating changes, logs, traces and metrics."],
+  ATTRIBUTED: ["", "Next: confirm the cause, then ask for a plan", "Check the attribution and its evidence below. If it is right, confirm it; if not, correct it."],
+  NEEDS_REVIEW: ["warn", "Next: a human review is needed", "The platform declined to name a cause, or a step was rejected. Read what it found and what is missing, then confirm or supply the cause."],
+  PLANNING: ["", "Next: ask for a plan", "The platform proposes the least invasive step first and runs every step through the safety guards."],
+  AWAITING_APPROVAL: ["warn", "Next: a named human must approve", "A guard is holding the step. Switch the role (top right) to sre-oncall or incident-commander, then approve, reject or escalate."],
+  EXECUTING: ["", "Queued for the worker", "The action is applied by the worker, not in this request. It will move on by itself."],
+  VERIFYING: ["", "Next: verify the recovery", "The action was applied. Verification checks the indicator after a hold period; an action that ran is not yet a recovery."],
+  RESOLVED: ["ok", "Resolved", "Recovery was verified and a human closed the incident. Budget consumption is recorded below."],
+  ESCALATED: ["bad", "Escalated to a human", "The platform stopped and handed over with the evidence bundle. It will not retry on its own."],
+};
+const nextStep = (st) => { const n = NEXT[st]; return n ? `<div class="next ${n[0]}"><div><b>${esc(n[1])}</b><span class="muted">${esc(n[2])}</span></div></div>` : ""; };
+async function view(id, fn) {  // a view that cannot load says so on the page, never only in the console
+  nav(id);
+  try { await fn(); }
+  catch (e) { const b = e.body || {}; $("detail").innerHTML = `<div class="panel"><h2>This view could not be loaded</h2><div class="next bad"><div><b>${esc(e.status || "")} ${esc(b.error || "error")}</b><span class="muted">${esc(b.message || e.message)}${b.detail ? " — " + esc(b.detail) : ""}. The rest of the console keeps working; if the server was just updated, restart it and reload this page.</span></div></div></div>`; }
+}
+function nav(id) { document.querySelectorAll("header nav button").forEach(b => b.classList.toggle("on", b.id === id)); }
+function home() {
+  nav("navHome"); current = null;
+  $("detail").innerHTML = `
+  <div class="panel">
+    <h2>Start here</h2>
+    <p style="margin:0">This console replays an outage from supplied telemetry and shows every decision the platform makes about it: what it measured, what it blamed, what it proposes, what it refused and why.</p>
+    <div class="guide">
+      <div class="card"><b><span class="stepno">1</span>Replay a scenario</b><span class="muted">Pick A to H on the left and open an incident. The platform is told nothing about the fault.</span></div>
+      <div class="card"><b><span class="stepno">2</span>Read the evidence</b><span class="muted">Indicator with exclusions and burn rate, the attributed change with its evidence, and the blast radius.</span></div>
+      <div class="card"><b><span class="stepno">3</span>Plan and approve</b><span class="muted">Each step shows the guards that passed or held it. Approval needs the sre-oncall or incident-commander role.</span></div>
+      <div class="card"><b><span class="stepno">4</span>Verify and close</b><span class="muted">An applied action is not a recovery. Verification checks the indicator; a human closes.</span></div>
+    </div>
+    <p class="muted" style="margin:12px 0 0;font-size:12px">Good first runs: <b>A</b> (rollback held because a human changed the object minutes ago), <b>G</b> (refused: a GitOps controller would undo it), <b>H</b> (the remediation fails and the platform escalates instead of looping).</p>
+  </div>
+  <div class="panel">
+    <h2>Other views</h2>
+    <div class="guide" style="margin-top:0">
+      <div class="card"><b>Analysis</b><span class="muted">Part II scenarios I to Q: mechanism attribution over 72 hours of telemetry, with telemetry failover.</span></div>
+      <div class="card"><b>Platform</b><span class="muted">The platform's own SLO, worker heartbeat, queue, and the three alerts with their firing and clearing history.</span></div>
+      <div class="card"><b>Releases</b><span class="muted">Rolling release of this application; a bad release is rolled back through the same path as any incident.</span></div>
+      <div class="card"><b>Dashboard</b><span class="muted">Grafana: per-service burn and budget, worker, queue, actions and latency. Needs deploy/observability running.</span></div>
+    </div>
+  </div>`;
+  refreshList();
+}
+
 async function init() {
   STATUSES.forEach(s => $("filter").insertAdjacentHTML("beforeend", `<option>${s}</option>`));
   const sc = await api("GET", "/scenarios");
@@ -153,13 +230,21 @@ async function init() {
     const ta = await api("GET", "/telemetry/adapters");
     $("advNote").textContent = "ports: " + Object.entries(ta.ports).map(([k, v]) => `${k}=${v}`).join(", ");
   } catch (e) { $("advNote").textContent = "advanced fixtures unavailable"; }
-  $("advRun").onclick = () => advanced($("adv").value);
-  $("metaBtn").onclick = metaView;
-  $("sagaList").onclick = sagaList;
-  $("relBtn").onclick = releasesView;
+  $("advRun").onclick = () => view("navAdv", () => advanced($("adv").value));
+  $("metaBtn").onclick = () => view("navMeta", metaView);
+  $("sagaList").onclick = () => view("navSaga", sagaList);
+  $("relBtn").onclick = () => view("navRel", releasesView);
+  $("navHome").onclick = home;
+  $("navMeta").onclick = $("metaBtn").onclick;
+  $("navSaga").onclick = $("sagaList").onclick;
+  $("navRel").onclick = $("relBtn").onclick;
+  $("navAdv").onclick = () => view("navAdv", () => advanced($("adv").value));
+  $("navGrafana").href = `http://${location.hostname}:3001/d/chabagan-ops`;
   try { const r = await api("GET", "/ready"); $("metaNote").textContent = `served by ${r.instance} · ${r.mode}`; } catch (e) { $("metaNote").textContent = "not ready: " + ((e.body || {}).mode || e.message); }
+  home();
   await refresh();
   setInterval(health, 5000); health();
+  setInterval(() => { if (!document.hidden) refreshList().catch(() => {}); }, 8000);  // the list stays current on its own
 }
 async function health() {
   try { const h = await api("GET", "/health"); $("health").textContent = `platform ${h.platform} · ${h.reading} reading · ${h.incidents} incidents`; $("health").className = "chip ok"; }
@@ -174,16 +259,20 @@ async function showControl() {
   if (!$("autoAction").options.length) Object.keys(c.autonomy).forEach(a => $("autoAction").insertAdjacentHTML("beforeend", `<option>${esc(a)}</option>`));
   const a = $("autoAction").value; $("autoNote").textContent = a ? `${a} is at ${c.autonomy[a] || c.default_autonomy}` : "";
 }
-async function refresh() {
-  await showControl();
+async function refreshList() {
   const f = $("filter").value;
   const list = await api("GET", "/incidents" + (f ? "?status=" + f : ""));
-  $("list").innerHTML = list.slice().reverse().map(i => `
-    <button class="item ${i.id === current ? "active" : ""}" data-id="${esc(i.id)}">
+  const open = list.filter(i => !["RESOLVED", "ESCALATED"].includes(i.status)).length;
+  $("list").innerHTML = (list.length ? `<p class="count">${list.length} shown · ${open} in progress</p>` : "") + (list.slice().reverse().map(i => `
+    <button class="item ${i.id === current ? "active" : ""}" data-id="${esc(i.id)}" title="Open ${esc(i.id)}">
       <div class="row"><b>${esc(i.id)}</b> <span class="chip">${esc(i.scenario)}</span> ${sevChip(i.severity)} ${statusChip(i.status)}</div>
       <div class="muted" style="font-size:12px;margin-top:4px">${esc((i.summary || "").slice(0, 110))}</div>
-    </button>`).join("") || `<div class="muted">No incidents yet.</div>`;
-  document.querySelectorAll(".list .item").forEach(b => b.onclick = () => { current = b.dataset.id; refresh(); });
+    </button>`).join("") || `<div class="muted">${f ? "No incident has this status." : "No incidents yet. Pick a scenario above and open one."}</div>`);
+  document.querySelectorAll(".list .item").forEach(b => b.onclick = () => { current = b.dataset.id; nav("navHome"); refresh(); });
+}
+async function refresh() {
+  await showControl();
+  await refreshList();
   if (current) render(await api("GET", "/incidents/" + current));
 }
 const statusChip = (s) => `<span class="chip ${s === "RESOLVED" ? "ok" : s === "ESCALATED" ? "bad" : s === "AWAITING_APPROVAL" || s === "NEEDS_REVIEW" ? "warn" : ""}">${esc(s)}</span>`;
@@ -196,22 +285,23 @@ function render(inc) {
   d.innerHTML = `
   <div class="panel">
     <div class="row"><h2 style="margin:0">${esc(inc.id)} · scenario ${esc(inc.scenario)}</h2> ${sevChip(inc.severity)} ${statusChip(st)}</div>
-    <div class="lifecycle">${STATUSES.map(s => `<span class="${s === st ? (s === "ESCALATED" ? "esc" : "on") : ""}">${s}</span>`).join("")}</div>
+    <div class="lifecycle" aria-label="Lifecycle">${STATUSES.map(s => `<span class="${s === st ? (s === "ESCALATED" ? "esc" : "on") : (inc.history.some(h => h.to === s) ? "done" : "")}">${s.replace(/_/g, " ")}</span>`).join("")}</div>
+    ${nextStep(st)}
     <p class="muted" style="margin:6px 0 10px">${esc(inc.severity_reason)}</p>
     <div class="row" id="actions"></div>
   </div>
   <div class="grid2">
-    <div class="panel"><h2>R1 indicator (measured at the edge)</h2>${indicator(ind)}</div>
-    <div class="panel"><h2>R2 attribution ${inc.attribution_confirmed ? '<span class="chip ok">confirmed</span>' : '<span class="chip warn">not confirmed</span>'}</h2>${attribution(a)}</div>
+    <div class="panel"><h2>Indicator, measured at the edge <span class="tag">R1</span></h2>${indicator(ind)}</div>
+    <div class="panel"><h2>Attribution <span class="tag">R2</span> ${inc.attribution_confirmed ? '<span class="chip ok">confirmed</span>' : '<span class="chip warn">not confirmed</span>'}</h2>${attribution(a)}</div>
   </div>
   <div class="grid2">
-    <div class="panel"><h2>R3 blast radius</h2>${blast(inc.blast_radius)}</div>
-    <div class="panel"><h2>R6 verification and closure</h2>${verification(inc)}</div>
+    <div class="panel"><h2>Blast radius and severity <span class="tag">R3</span></h2>${blast(inc.blast_radius)}</div>
+    <div class="panel"><h2>Verification and closure <span class="tag">R6</span></h2>${verification(inc)}</div>
   </div>
-  <div class="panel"><h2>R4 plan ${esc(plan.plan_id || "")} ${plan.outcome ? `<span class="chip">${esc(plan.outcome)}</span>` : ""}</h2>${planView(plan, st, pending)}</div>
+  <div class="panel"><h2>Remediation plan <span class="tag">R4 · R5</span> ${esc(plan.plan_id || "")} ${plan.outcome ? `<span class="chip">${esc(plan.outcome)}</span>` : ""}</h2>${planView(plan, st, pending)}</div>
   ${inc.escalations.length ? `<div class="panel"><h2>Escalations (evidence bundle)</h2>${inc.escalations.map(e => `<div class="step"><b>${esc(e.reason)}</b><details><summary>evidence bundle</summary><pre style="white-space:pre-wrap"><code>${esc(JSON.stringify(e, null, 2))}</code></pre></details></div>`).join("")}</div>` : ""}
-  <div class="panel"><h2>Agent trajectory (R15)</h2><div id="traj" class="muted">loading…</div></div>
-  <div class="panel"><h2>Decision history (${inc.history.length} events)</h2>${historyView(inc.history)}</div>`;
+  <div class="panel"><h2>Agent trajectory <span class="tag">R15</span></h2><div id="traj" class="muted">loading…</div></div>
+  <div class="panel"><h2>Decision history <span class="tag">${inc.history.length} events</span></h2>${historyView(inc.history)}</div>`;
   trajectory(inc.id);
   actions(inc, pending);
 }
