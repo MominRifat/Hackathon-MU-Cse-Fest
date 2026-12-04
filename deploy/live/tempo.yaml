@@ -1,0 +1,26 @@
+# pset_final/stack/tempo.yaml plus query-frontend limits for replayed scenarios (scripts/live_load.py).
+# With Tempo's defaults a replayed window is never found by a time-bounded search:
+#  - a span whose time is outside now +/- 2 min gets the block stamped with ingestion time instead
+#    (wal.ingestion_time_range_slack), so the block does not overlap the incident window;
+#  - ingesters are searched only for ranges inside the last 30 min (query_ingesters_until).
+stream_over_http_enabled: true
+server:
+  http_listen_port: 3200
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc: { endpoint: 0.0.0.0:4317 }
+ingester:
+  max_block_duration: 5m          # cut blocks soon, so replayed data reaches the backend
+query_frontend:
+  search:
+    query_ingesters_until: 72h    # recent and replayed data: always ask the ingesters too
+    query_backend_after: 0s       # and the backend for everything already flushed
+storage:
+  trace:
+    backend: local
+    local: { path: /tmp/tempo/blocks }
+    wal:
+      path: /tmp/tempo/wal
+      ingestion_time_range_slack: 96h   # trust span times of replayed data (72 h window + margin)

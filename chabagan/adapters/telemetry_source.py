@@ -7,8 +7,11 @@ Prometheus usable and the analysis labelled degraded.
 """
 from __future__ import annotations
 
+import json
+
 import os
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -37,6 +40,12 @@ def load_telemetry_config(path: Optional[Path] = None) -> dict:
         if ports[port] not in CHOICES[port]:
             raise ValueError(f"telemetry port {port}: adapter {ports[port]!r} is not one of {CHOICES[port]}")
     raw["ports"] = ports
+    backends = dict(raw.get("backends") or {})
+    for name in ("prometheus", "loki", "tempo"):  # CHABAGAN_PROMETHEUS_URL etc. point a port elsewhere
+        url = os.environ.get(f"CHABAGAN_{name.upper()}_URL")
+        if url:
+            backends[name] = url
+    raw["backends"] = backends
     return raw
 
 
@@ -68,19 +77,31 @@ class TelemetrySource:
         ports = self.fixtures.load(scenario_id)  # the scenario's window, context and change sources
         urls = self.config.get("backends") or {}
         timeout = float(self.config.get("timeout_seconds", 5))
+        shift = live_shift(self.config, scenario_id)
         choice = self.config["ports"]
         if choice["metrics"] == "prometheus":
             ports = replace(ports, metrics=PrometheusMetrics(urls.get("prometheus", "http://localhost:9090"),
                                                              ports.metrics.grid(), self.breakers["prometheus"],
-                                                             timeout))
+                                                             timeout, shift=shift))
         if choice["logs"] == "loki":
             ports = replace(ports, logs=LokiLogs(urls.get("loki", "http://localhost:3100"), self.breakers["loki"],
-                                                 timeout))
+                                                 timeout, shift=shift))
         if choice["traces"] == "tempo":
             ports = replace(ports, traces=TempoTraces(urls.get("tempo", "http://localhost:3200"),
-                                                      self.breakers["tempo"], timeout))
+                                                      self.breakers["tempo"], timeout, shift=shift))
         return ports
 
     def status(self) -> dict[str, Any]:
         return {"ports": self.ports, "backends": self.config.get("backends") or {},
                 "breakers": {k: v.record() for k, v in self.breakers.items()}}
+
+
+def live_shift(config: dict, scenario_id: str) -> timedelta:
+    """The replay offset of a scenario loaded into the live stack by scripts/live_load.py (0 if none)."""
+    path = Path(config.get("live_shift_file") or "data/live/shift.json")
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parents[2] / path
+    try:
+        return timedelta(seconds=float(json.loads(path.read_text(encoding="utf-8")).get(scenario_id, 0)))
+    except (OSError, ValueError):
+        return timedelta(0)

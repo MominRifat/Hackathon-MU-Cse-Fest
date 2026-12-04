@@ -1,0 +1,6 @@
+# Override for the free stack when analysing replayed scenarios (R7, scripts/live_load.py):
+#   docker compose -f pset_final/stack/docker-compose.yml -f deploy/live/docker-compose.live.yml up -d
+# Relative paths resolve against pset_final/stack (the first -f file).
+services:
+  tempo:
+    volumes: ["../../deploy/live/tempo.yaml:/etc/tempo.yaml:ro"]

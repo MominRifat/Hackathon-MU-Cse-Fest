@@ -315,6 +315,18 @@ def evaluate(spec: SliSpec, metrics: MetricsQuery, ladder: tuple[BurnTier, ...],
     }
 
 
+def sli_families(specs: tuple[SliSpec, ...]) -> tuple[str, ...]:
+    """The metric names the indicators measure. The reset/gap scan covers every series of these
+    families (labels ignored), not every name the backend holds: a live Prometheus also stores its
+    own and the Collector's metrics, and scanning those would spend the R9 query budget on noise."""
+    names: list[str] = []
+    for spec in specs:
+        for sel in (*spec.good, *spec.bad, *spec.total):
+            if sel.name not in names:
+                names.append(sel.name)
+    return tuple(names)
+
+
 def scan_counters(metrics: MetricsQuery, names: tuple[str, ...] = (), budget: Optional[QueryBudget] = None) -> dict:
     """Every counter series checked for resets and gaps, so a restart or a scrape gap is visible even
     where the indicator's own selectors exclude the series (a per-pod breakdown, say)."""
@@ -329,13 +341,16 @@ def scan_counters(metrics: MetricsQuery, names: tuple[str, ...] = (), budget: Op
             inc, rs = increases(s)
             for i in rs:
                 before = next((v for v in reversed(s.values[:i]) if v is not None), None)
-                resets.append({"series": s.name, "labels": dict(s.labels), "at": grid.at(i).isoformat(),
+                resets.append({"series": s.name, "labels": dict(sorted(s.labels.items())), "at": grid.at(i).isoformat(),
                                "before": before, "after": s.values[i],
                                "counted_increase": inc[i], "note": "counter reset: increase taken as the new value"})
             missing = [i for i in range(1, len(s.values)) if s.values[i] is None]
             if missing:
-                gaps.append({"series": s.name, "labels": dict(s.labels), "from": grid.at(missing[0]).isoformat(),
+                gaps.append({"series": s.name, "labels": dict(sorted(s.labels.items())), "from": grid.at(missing[0]).isoformat(),
                              "points": len(missing)})
+    order = lambda r: (r.get("at") or r.get("from"), r["series"], sorted(r["labels"].items()))  # noqa: E731
+    resets.sort(key=order)
+    gaps.sort(key=order)  # backend series order is arbitrary: the first five must not depend on it
     return {"resets": resets, "gap_series": len(gaps), "gaps": gaps[:5]}
 
 
@@ -372,9 +387,9 @@ def evaluate_all(specs: tuple[SliSpec, ...], metrics: MetricsQuery, ladder: tupl
             findings.append(f"{r['id']}: no-data alert fired {g['fired']}, cleared {g['cleared']} "
                             f"({g['minutes']} min scrape gap; not counted as good or bad)")
             break
-    counters = scan_counters(metrics, budget=budget)
+    counters = scan_counters(metrics, sli_families(specs), budget=budget)
     for r in counters["resets"]:
-        findings.append(f"counter reset on {r['labels']} at {r['at']} ({r['before']} -> {r['after']}); "
+        findings.append(f"counter reset on {r['labels']} at {r['at']} ({r['before']:g} -> {r['after']:g}); "
                         f"counted as +{r['counted_increase']:.0f}, never negative")
     for r in results:
         b = r["budget"]
