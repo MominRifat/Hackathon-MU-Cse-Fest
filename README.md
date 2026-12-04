@@ -1,18 +1,117 @@
-# Hackathon-MU-Cse-Fest
+# CHA-BAGAN OPS AI
 
-Repository for **MU CSE Fest Hackathon 2026**.
+SLO-driven incident response with guardrails, built for **MU CSE Fest Hackathon 2026**.
 
-## Project Overview
+The platform reads the telemetry of a payments service, works out whether the service level objective
+is at risk, names the configuration change that caused it (or declines to, and says why), proposes a
+remediation, and applies it only inside limits that are enforced outside the model. Every decision is
+an event in an append-only history, so any incident can be replayed and audited.
 
-<!-- Add your project description, problem statement, and solution overview here. -->
+Team: Momin Rifat, Kamrul Hasan Siam, Montasim Kabir Mahin
 
-## Getting Started
+## Run it
+
+Python 3.12. No Docker, model or API key is needed: with no environment variables set the platform
+runs on the supplied fixtures, the rules reasoner, an in-process worker and a local SQLite file.
 
 ```bash
 git clone https://github.com/MominRifat/Hackathon-MU-Cse-Fest.git
 cd Hackathon-MU-Cse-Fest
+pip install -r requirements.txt
+uvicorn chabagan.adapters.api.app:app --port 8000
 ```
 
-## Team
+Open http://localhost:8000 for the operator console and http://localhost:8000/docs for the API.
 
-- Momin Rifat-Kamrul Hasan Siam-Montasim Kabir Mahin
+In the console: pick a scenario (A to H), press **Open incident**, and follow the "Next" banner on the
+incident: confirm the attribution, plan, approve, execute, verify, close. The actor and role at the top
+right decide what you are allowed to do.
+
+Command line view of the indicator for one scenario:
+
+```bash
+python -m chabagan.cli A
+python -m chabagan.cli B --corrected
+```
+
+Optional settings are listed in [.env.example](.env.example). `.env` is never committed.
+
+## Check it
+
+```bash
+pip install -r requirements-dev.txt
+python -m ruff check .
+python -m pytest -q            # 202 tests, about 5 minutes
+```
+
+The same two commands run in CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+| Demonstration | Command | Needs |
+|---|---|---|
+| All eight scenarios, both readings | `python scripts/scenarios_demo.py` | nothing |
+| Rolling release and rollback of this application (14A) | `python scripts/release_demo.py` | nothing, about 3 minutes |
+| Dashboard and three alerts in Prometheus (14B) | `docker compose -f deploy/observability/docker-compose.yml up -d` then `python scripts/observability_demo.py --keep` | Docker |
+| Latency of the API (14B) | `python scripts/latency_bench.py --base http://127.0.0.1:8001 --concurrency 8 --duration 30` | a running instance |
+| Telemetry path failover (14C) | `python scripts/live_load.py I` then `python scripts/failover_demo.py I` | Docker, the live stack in `deploy/live` |
+| Two instances behind a proxy, one killed (R17) | `docker compose -f deploy/docker-compose.yml up -d --build` then `python scripts/r17_demo.py A` | Docker |
+
+What was run, on what, what was observed, and what each result does not show is in
+[docs/EVIDENCE.md](docs/EVIDENCE.md). Every result there is labelled **measured**, **implemented**,
+**simulated** or **proposed**. The monitored payments cluster does not exist as a real cluster in this
+project: its telemetry is the supplied fixtures and a fix is applied to a model of it, so every
+verification of a monitored-service fix is simulated and recorded as such. The platform itself (API
+instances, worker, store, releases, Prometheus, Grafana) is real.
+
+## How it is built
+
+```mermaid
+flowchart LR
+  op([On-call engineer<br/>incident commander]) -->|console, REST| api
+  subgraph platform [CHA-BAGAN OPS AI]
+    api[API instances<br/>FastAPI] --> core
+    worker[Worker<br/>outbox, leases] --> core
+    core[[Core<br/>indicator, attribution, blast radius,<br/>planner, guardrails, incident lifecycle]]
+    core --> store[(Event store<br/>SQLite, WAL)]
+  end
+  core -->|Telemetry port| tel[Prometheus, Loki, Tempo<br/>or fixtures]
+  core -->|Remediation port| git[GitOps repository<br/>pull request]
+  core -->|Notifier port| hook[Webhook]
+  core -.->|Reasoner port, optional| llm[Language model]
+  prom[Prometheus and Grafana] -->|scrape /metrics| api
+```
+
+- **Hexagonal.** `chabagan/core` imports only the standard library and itself; a test
+  (`tests/test_architecture.py`) fails the build if that changes. Everything that touches the outside
+  world is an adapter behind a port in `chabagan/core/ports.py`.
+- **Event sourced.** An incident is the fold of its events. Nothing is updated in place, which is what
+  makes replay and audit possible.
+- **Guardrails outside the model.** The model, when one is configured, only proposes. Autonomy level,
+  blast-radius limits, role-based approval, approval expiry and the kill switch are plain code and
+  configuration (`config/agent.yaml`, `config/platform.yaml`) evaluated after the proposal.
+- **One effect per action.** Each action has an idempotency key scoped to its incident; a duplicate
+  submission through another instance is answered with the original outcome and recorded as a replay.
+- **Transactional outbox.** State change and outgoing work are written in one transaction; workers
+  take leases, so a crashed worker's message is picked up by another.
+- **Changes go through Git.** A remediation is a pull request against the GitOps repository rather
+  than a direct write to the cluster, so the platform does not fight the GitOps controller.
+- **Honest about missing telemetry.** Telemetry paths fail over automatically; when all fail the
+  platform goes read-only instead of acting on stale data.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `chabagan/core` | Domain logic and ports. No third-party imports. |
+| `chabagan/adapters` | API and console, SQLite store, fixture and live telemetry, GitOps, notifier, reasoners, release |
+| `config` | Objectives, policy, agent limits, telemetry paths, release settings, Prometheus rules |
+| `deploy` | Dockerfile, compose with two instances behind nginx, observability stack, release notes |
+| `scripts` | Demonstrations and benchmarks listed above |
+| `tests` | Unit, contract, architecture, concurrency and API tests |
+| `docs/EVIDENCE.md` | Rules of evidence |
+| `pset_final` | The organisers' statement and fixtures, unmodified |
+
+## Limits
+
+- The monitored cluster is modelled, as stated above.
+- The CI workflow is in the repository; its run on GitHub has not been checked from this machine.
+- `scripts/r17_demo.py` was rewritten during lint cleanup and has not been re-run since.
