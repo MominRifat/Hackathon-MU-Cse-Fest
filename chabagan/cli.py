@@ -14,6 +14,9 @@ from pathlib import Path
 
 from chabagan.adapters.config_yaml import load_slo
 from chabagan.adapters.fixture.loader import load_scenario
+from chabagan.adapters.reasoning.rules import RulesLogInterpreter
+from chabagan.core.attribution import attribute
+from chabagan.core.blast import assess
 from chabagan.core.burn import error_budget, evaluate_ladder
 from chabagan.core.indicator import compare_paths, compute_from_metrics, compute_from_requests
 from chabagan.core.slo import FILL_POLICIES
@@ -97,6 +100,43 @@ def main(argv=None) -> int:
         f"{_pct(budget.remaining_fraction)} remaining"
     )
     print(f"  assumption: {budget.assumption}")
+
+    attr = attribute(by_req, tel.metrics, sc.evidence, sc.scenario_context, RulesLogInterpreter())
+    print(f"\n== R2 attribution: {attr.status.upper()} ({attr.kind}) ==")
+    print(f"  {attr.summary}")
+    if attr.related_changes:
+        for c in attr.related_changes:
+            print(f"  same change also set {c.field}: {c.previous_value} -> {c.current_value}")
+    if attr.distinguishing_metric:
+        print(f"  distinguishing metric: {attr.distinguishing_metric}"
+              + (f"; leading indicator: {attr.leading_indicator}" if attr.leading_indicator else ""))
+    if attr.amplifier:
+        a = attr.amplifier
+        print(f"  amplifier (not cause): {a.object_ref} {a.field} {a.previous_value} -> {a.current_value}")
+    for kind, ids in attr.evidence.items():
+        print(f"  evidence {kind}: {', '.join(ids) or '-'}")
+    for r in attr.reasons:
+        print(f"  because: {r}")
+    for r in attr.ruled_out:
+        print(f"  ruled out: {r}")
+    for u in attr.unresolved + attr.missing_evidence:
+        print(f"  unresolved: {u}")
+    for reading in attr.log_readings:
+        print(f"  log {reading.log_id} read by {reading.reader}: {reading.flag or 'not understood'} - {reading.rationale}")
+
+    blast = assess(by_req, tel.observations, ladder, attr, tel.metrics, sc.evidence, sc.scenario_context, slo)
+    amp = blast.amplification
+    print(f"\n== R3 blast radius: {blast.severity} ==")
+    print(f"  reason: {blast.severity_reason}")
+    print(f"  services: {', '.join(blast.services) or '-'}   pods: {', '.join(blast.pods) or '-'}")
+    print(f"  user-visible: {blast.user_visible_errors} / {blast.user_visible_requests} = "
+          f"{_pct(blast.user_visible_error_rate)}   routes: {blast.routes or '-'}")
+    if blast.excluded_failures:
+        print(f"  excluded but real (reported separately): {blast.excluded_failures}")
+    print(f"  internal: failed attempts {_pct(amp.failed_attempt_rate)} of attempts, "
+          f"{_pct(amp.internal_error_rate)} of user requests; attempts per failed request "
+          f"{amp.attempts_per_failed_request or 'n/a'}; load amplification "
+          f"{_x(amp.load_amplification)} from {', '.join(amp.counter_ids) or 'no retry counters'}")
     return 0
 
 

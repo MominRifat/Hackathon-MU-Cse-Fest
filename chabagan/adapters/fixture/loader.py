@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from chabagan.core.evidence import ChangeEvent, EvidenceSet, LogLine, ScenarioContext, ServiceInfo, TraceSpan
 from chabagan.core.model import MetricSample, RequestObservation, TelemetrySet, Window
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -23,8 +24,9 @@ _ENVOY_PREFIXES = ("envoy_cluster_",)
 
 
 def normalise_metric_name(name: str) -> str:
+    """envoy_cluster_upstream_cx_overflow -> upstream_cx_overflow (Prometheus vs Envoy stat names)."""
     for prefix in _ENVOY_PREFIXES:
-        if name.startswith(prefix) and name[len(prefix):].startswith("upstream_"):
+        if name.startswith(prefix):
             return name[len(prefix):]
     return name
 
@@ -44,6 +46,8 @@ class Scenario:
     reading: str  # "part1" or "corrected"
     telemetry: TelemetrySet
     raw: Mapping[str, Any]
+    evidence: EvidenceSet
+    scenario_context: ScenarioContext
 
     @property
     def context(self) -> Mapping[str, Any]:
@@ -106,6 +110,7 @@ def load_scenario(scenario_id: str, corrected: bool = False, base: Optional[Path
         for m in data.get("metric_series", [])
     ]
 
+    evidence = load_evidence(data)
     return Scenario(
         id=scenario_id,
         title=entry.get("title", data.get("title", "")),
@@ -113,4 +118,105 @@ def load_scenario(scenario_id: str, corrected: bool = False, base: Optional[Path
         reading="corrected" if corrected else "part1",
         telemetry=TelemetrySet(window=window, observations=observations, metrics=metrics),
         raw=data,
+        evidence=evidence,
+        scenario_context=load_context(data.get("context", {}), window),
+    )
+
+
+def _opt_ts(text: Optional[str]) -> Optional[datetime]:
+    return _ts(text) if text else None
+
+
+def load_evidence(data: Mapping[str, Any]) -> EvidenceSet:
+    logs = [
+        LogLine(
+            id=l["id"],
+            timestamp=_ts(l["timestamp"]),
+            service=l["service"],
+            level=l.get("level", "info"),
+            message=l.get("message", ""),
+            trace_id=l.get("trace_id"),
+            response_flags=l.get("response_flags"),
+            upstream_cluster=l.get("upstream_cluster"),
+            reporter=l.get("reporter"),
+            request_id=l.get("request_id"),
+        )
+        for l in data.get("log_lines", [])
+    ]
+    spans = [
+        TraceSpan(
+            id=s["id"],
+            trace_id=s["trace_id"],
+            span_id=s["span_id"],
+            parent_span_id=s.get("parent_span_id"),
+            service=s["service"],
+            span_kind=s["span_kind"],
+            status_code=s.get("status_code", "UNSET"),
+            attributes=dict(s.get("attributes", {})),
+        )
+        for s in data.get("trace_spans", [])
+    ]
+    changes = [
+        ChangeEvent(
+            id=c["id"],
+            source="git",
+            repository=c.get("repository"),
+            path=c.get("path"),
+            object_kind=c["object_kind"],
+            object_name=c["object_name"],
+            field=c["field"],
+            previous_value=None if c.get("previous_value") is None else str(c["previous_value"]),
+            current_value=None if c.get("current_value") is None else str(c["current_value"]),
+            commit_sha=c.get("commit_sha"),
+            author=c.get("author"),
+            message=c.get("message", ""),
+            committed_at=_ts(c["committed_at"]),
+            merged_at=_opt_ts(c.get("merged_at")),
+            synced_at=_opt_ts(c.get("synced_at")),
+            declared_emergency=c.get("is_emergency"),
+        )
+        for c in data.get("config_revisions", [])
+    ]
+    changes += _platform_changes(data.get("context", {}), changes)
+    return EvidenceSet(logs=logs, spans=spans, changes=changes)
+
+
+def _platform_changes(ctx: Mapping[str, Any], git: list[ChangeEvent]) -> list[ChangeEvent]:
+    """A remediation the platform already applied is itself a change event (scenario H)."""
+    attempt = ctx.get("remediation_attempt")
+    if not attempt:
+        return []
+    kind, _, name = str(attempt.get("target", "")).partition("/")
+    on_object = sorted((c for c in git if c.object_kind == kind and c.object_name == name),
+                       key=lambda c: c.committed_at)
+    if not on_object:
+        return []
+    last = on_object[-1]
+    return [ChangeEvent(
+        id="PLATFORM-REMEDIATION-1",
+        source="platform",
+        object_kind=kind,
+        object_name=name,
+        field=last.field,
+        previous_value=last.current_value,
+        current_value=str(attempt.get("applied_value")),
+        committed_at=_ts(attempt["at"]),
+        author="cha-bagan-ops (platform)",
+        message=f"{attempt.get('action')}: {attempt.get('note', '')}".strip(),
+    )]
+
+
+def load_context(ctx: Mapping[str, Any], window: Window) -> ScenarioContext:
+    services = {
+        s["id"]: ServiceInfo(s["id"], s.get("owner", "unknown"), bool(s.get("edge_path", False)))
+        for s in ctx.get("services", [])
+    }
+    return ScenarioContext(
+        services=services,
+        decision_time=_opt_ts(ctx.get("decision_time")) or window.end,
+        emergency_pattern=ctx.get("declared_emergency_pattern"),
+        human_principals=tuple(ctx.get("human_principals", [])),
+        controllers=tuple(ctx.get("controllers", [])),
+        pods=dict(ctx.get("pods", {})),
+        canary_routes=tuple(ctx.get("active_canary_routes", [])),
     )
