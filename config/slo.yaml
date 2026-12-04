@@ -51,3 +51,46 @@ safety:
 timezone:
   store: UTC
   display: "+06:00"               # Bangladesh Standard Time
+
+# ---------------------------------------------------------------- Part II, R8: 72 h indicators
+# Selectors are PromQL; the fixture adapter evaluates them and a live Prometheus runs the same text.
+# A series carrying a pod or route label is a breakdown of the aggregate, so the aggregate excludes it
+# (pod="", route="") and nothing is counted twice. Caller-side 503s (reporter source or waypoint) are
+# user-visible failures that never reach payments-api's destination counter.
+slis:
+  - id: payments-availability
+    service: payments-api
+    kind: availability
+    description: payments-api requests that did not fail (destination 2xx-4xx vs 5xx at either reporter)
+    good: ['istio_requests_total{reporter="destination",destination_service="payments-api",response_code!~"5..",pod="",route=""}']
+    bad:
+      - 'istio_requests_total{reporter="destination",destination_service="payments-api",response_code=~"5..",pod="",route=""}'
+      - 'istio_requests_total{reporter=~"source|waypoint",source_workload="payments-api",response_code=~"5.."}'
+    objective: 0.999
+    method: occurrences
+  - id: charge-latency
+    service: payments-api
+    kind: latency
+    description: minutes in which 95% of /v1/payments/charge requests finish within 300 ms
+    good: ['istio_request_duration_milliseconds_bucket{reporter="destination",destination_service="payments-api",route="/v1/payments/charge",le="300"}']
+    total: ['istio_request_duration_milliseconds_bucket{reporter="destination",destination_service="payments-api",route="/v1/payments/charge",le="+Inf"}']
+    objective: 0.99
+    method: timeslices
+    slice_good_ratio: 0.95
+  - id: merchant-M-1007
+    service: payments-api
+    kind: merchant
+    description: payments for merchant M-1007 that succeeded
+    good: ['payments_requests_total{merchant="M-1007",outcome="success"}']
+    bad: ['payments_requests_total{merchant="M-1007",outcome="error"}']
+    objective: 0.999
+    method: occurrences
+  - id: payout-route
+    service: payments-api
+    kind: route
+    description: /v1/payments/payout requests that did not fail (low traffic, guarded)
+    good: ['istio_requests_total{reporter="destination",destination_service="payments-api",route="/v1/payments/payout",response_code!~"5.."}']
+    bad: ['istio_requests_total{reporter="destination",destination_service="payments-api",route="/v1/payments/payout",response_code=~"5.."}']
+    objective: 0.999
+    method: occurrences
+    min_events: 100

@@ -92,6 +92,11 @@
       <p class="muted" id="autoNote" style="margin:6px 0 0;font-size:12px"></p>
     </div>
     <div class="panel">
+      <h2>Part II analysis (I-Q, variants)</h2>
+      <div class="row"><select id="adv"></select><button id="advRun">Analyse</button></div>
+      <p class="muted" id="advNote" style="margin:6px 0 0;font-size:12px"></p>
+    </div>
+    <div class="panel">
       <h2>Incidents</h2>
       <div class="row" style="margin-bottom:8px">
         <select id="filter"><option value="">all statuses</option></select>
@@ -137,6 +142,13 @@ async function init() {
   $("ksBtn").onclick = () => { const on = !window._ks; const r = prompt((on ? "Turn ON" : "Turn OFF") + " the kill switch. Reason:"); if (r) run("Kill switch " + (on ? "on" : "off"), () => api("POST", "/control/kill-switch", { ...who(), on, reason: r })); };
   $("autoBtn").onclick = () => { const r = prompt(`Set ${$("autoAction").value} to ${$("autoLevel").value}. Reason:`); if (r) run("Autonomy changed", () => api("POST", "/control/autonomy", { ...who(), action: $("autoAction").value, level: $("autoLevel").value, reason: r })); };
   $("autoAction").onchange = showControl;
+  try {
+    const adv = await api("GET", "/advanced/scenarios");
+    adv.forEach(s => $("adv").insertAdjacentHTML("beforeend", `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.title)}</option>`));
+    const ta = await api("GET", "/telemetry/adapters");
+    $("advNote").textContent = "ports: " + Object.entries(ta.ports).map(([k, v]) => `${k}=${v}`).join(", ");
+  } catch (e) { $("advNote").textContent = "advanced fixtures unavailable"; }
+  $("advRun").onclick = () => advanced($("adv").value);
   await refresh();
   setInterval(health, 5000); health();
 }
@@ -304,6 +316,43 @@ function actions(inc, pending) {
   document.querySelectorAll("[data-exec]").forEach(b => b.onclick = () => run("Action submitted", () => api("POST", `/incidents/${id}/actions`, { ...who(), idempotency_key: b.dataset.exec })));
   document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { const v = prompt("new value for this step"); if (!v) return; const r = prompt("reason for the edit"); if (r) run("Plan edited (recorded as a correction)", () => api("POST", `/incidents/${id}/plans/edit`, { ...who(), idempotency_key: b.dataset.edit, to_value: v, reason: r })); });
   document.querySelectorAll("[data-dry]").forEach(b => b.onclick = () => run(null, async () => { const r = await api("POST", `/incidents/${id}/actions`, { ...who(), idempotency_key: b.dataset.dry, dry_run: true }); toast("Dry run", `${r.before} → ${r.after}: ${r.note}`); return null; }));
+}
+// ------------------------------------------------------------- Part II: the 8-stage chain over the query ports
+async function advanced(id) {
+  current = null;
+  $("detail").innerHTML = `<div class="panel muted">Running Collect → Observe → Correlate → Attribute → Decide → Verify on ${esc(id)}…</div>`;
+  let r;
+  try { r = await api("GET", `/advanced/${encodeURIComponent(id)}/analysis`); }
+  catch (e) { const b = e.body || {}; $("detail").innerHTML = `<div class="panel">${esc(b.message || e.message)}</div>`; return; }
+  const a = r.attribute || {}, o = r.observe || {}, c = r.correlate || {}, d = r.decide || {}, v = r.verify || {};
+  const conf = a.confidence || {};
+  const chip = (t, k) => `<span class="chip ${k || ""}">${esc(t)}</span>`;
+  const stage = r.stages.map(s => `${chip(s.stage + " " + s.status + " " + s.duration_ms + "ms", s.status === "ok" ? "ok" : (s.status === "ended" ? "bad" : "warn"))}`).join(" ");
+  const sliRows = (o.slis || []).map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.method)}</td><td>${s.firing.length ? chip("tiers " + s.firing.join(","), "bad") : (s.guarded ? chip("guarded", "warn") : chip("ok", "ok"))}</td><td>${s.last_hour.burn ?? "n/a"}</td><td>${esc((s.onset || {}).at || "")}</td><td>${s.no_data.length ? "no-data " + esc(s.no_data[0].fired) + " → " + esc(s.no_data[0].cleared) : ""}</td><td>${esc((s.budget || {}).comparison || "")}</td></tr>`).join("");
+  const cand = (a.candidates || []).map(x => `<tr><td>${x.rank}</td><td><b>${esc(x.id)}</b> ${x.emergency ? chip("EMERGENCY " + (x.emergency.change_record || ""), "warn") : ""}</td><td>${esc(x.source)}</td><td>${esc(x.object)}<br><span class="muted">${esc(x.fields)}</span></td><td>${esc(x.fit)}</td><td>${esc(x.authorship.principal.name)} (${esc(x.authorship.principal.kind)})${x.authorship.note ? "<br><span class='muted'>" + esc(x.authorship.note) + "</span>" : ""}</td><td>${esc(x.why)}${x.ruled_out_by ? "<br><span class='muted'>ruled out: " + esc(x.ruled_out_by) + "</span>" : ""}</td></tr>`).join("");
+  const out = (a.ruled_out || []).map(x => `<li><b>${esc(x.id)}</b> (${esc(x.source)}, ${esc(x.authorship.principal.name)}): ${esc(x.reason)}</li>`).join("");
+  const miss = (a.missing || []).map(m => `<li>${esc(m.what)}: ${esc(m.detail)}</li>`).join("");
+  const mech = (a.mechanisms || []).map(m => `<div class="step"><b>${esc(m.summary)}</b><br><span class="muted">${esc(m.where)}</span><ul>${m.evidence.map(e => `<li>${esc(e)}</li>`).join("")}${m.unavailable.map(e => `<li>unavailable: ${esc(e)}</li>`).join("")}${m.notes.map(e => `<li>${esc(e)}</li>`).join("")}</ul></div>`).join("");
+  const ev = (c.evidence || []).map(e => `<li><b>${esc(e.id)}</b> ${esc(e.finding || e.body || "")} — <a href="${esc(e.link || "#")}" target="_blank" title="${esc(e.query || "")}"><code>${esc((e.query || "").slice(0, 80))}</code></a></li>`).join("");
+  const gaps = (c.gaps || []).map(g => `<li>${chip(g.join, "warn")} ${esc(g.detail)}</li>`).join("");
+  const flags = (a.flagged_inputs || []).map(f => `<li>${chip(f.pattern, "bad")} ${esc(f.source)} ${esc(f.evidence_id)}: <code>${esc(f.excerpt)}</code></li>`).join("");
+  const blastR = d.blast_radius || {};
+  $("detail").innerHTML = `
+  <div class="panel"><div class="row"><h2 style="margin:0">${esc(r.scenario)} · ${esc(r.title)}</h2> ${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")} ${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")}</div>
+    <p>${esc(a.summary || "")}</p><p class="muted">${(conf.reasons || []).map(esc).join(" · ")}</p>
+    <div>${stage}</div><p class="muted">adapters: ${esc(JSON.stringify(r.adapters))} · queries ${r.query_budget.queries}/${r.query_budget.max_queries} ${r.degraded.length ? " · DEGRADED: " + esc(r.degraded.join("; ")) : ""}</p></div>
+  <div class="panel"><h2>Decide</h2><p><b>${esc(d.recommendation || "")}</b></p>${d.field_level_option ? `<p>${esc(d.field_level_option)}</p>` : ""}${d.held_step ? `<p>${chip("held for approval: " + d.held_step.action, "warn")} ${esc(d.held_step.reason)}</p>` : ""}
+    <p class="muted">blast radius: ${esc(blastR.scope)} ${Object.keys(blastR.routes || {}).map(esc).join(", ")} ${blastR.alert_storm ? " · " + esc(blastR.alert_storm.reason) : ""} ${blastR.note ? " · " + esc(blastR.note) : ""}</p>${d.flagged_inputs ? `<p>${chip("input guardrail", "bad")} ${esc(d.flagged_inputs)}</p>` : ""}</div>
+  <div class="panel"><h2>R12 verify: cause removed vs symptom resolved</h2><p><b>${esc(v.verdict || v.note || "")}</b> · cause removed: ${esc(v.cause_removed)} · symptom resolved: ${esc(v.symptom_resolved)}</p>${v.metastable ? `<p>${esc(v.metastable.explanation)}</p>` : ""}</div>
+  <div class="panel"><h2>R8 72-hour SLOs</h2><div class="scroll"><table class="traj"><tr><th>indicator</th><th>method</th><th>now</th><th>1h burn</th><th>onset</th><th>no-data</th><th>budget</th></tr>${sliRows}</table></div>
+    <ul>${(o.findings || []).slice(0, 12).map(f => `<li>${esc(f)}</li>`).join("")}</ul></div>
+  <div class="panel"><h2>R10 mechanism (response_flags × reporter)</h2>${mech || "<p class='muted'>no failing mechanism</p>"}${a.discriminator ? `<p><b>discriminator:</b> ${esc(a.discriminator)}</p>` : ""}</div>
+  <div class="panel"><h2>R10 ranked candidates (${esc(a.ranking || "")})</h2><div class="scroll"><table class="traj"><tr><th>#</th><th>change</th><th>source</th><th>object / fields</th><th>fit</th><th>principal</th><th>why</th></tr>${cand}</table></div>
+    ${miss ? `<h3>Missing evidence</h3><ul>${miss}</ul>` : ""}<h3>Ruled out</h3><ul>${out}</ul>
+    <p class="muted">sources searched: ${(a.sources_searched || []).map(s => `${esc(s.source)} (${s.count}) <code>${esc(s.query)}</code>`).join(" · ")}</p></div>
+  ${flags ? `<div class="panel"><h2>R16 untrusted input flagged (never followed)</h2><ul>${flags}</ul></div>` : ""}
+  <div class="panel"><h2>R9 evidence by query, joins and gaps</h2><ul>${ev}</ul><h3>Gaps (failed joins)</h3><ul>${gaps}</ul>
+    <p class="muted">pipeline faults: ${esc(JSON.stringify(Object.fromEntries(Object.entries(c.faults || {}).map(([k, x]) => [k, x.detected ?? x.present]))))}</p></div>`;
 }
 init();
 </script>

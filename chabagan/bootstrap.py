@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from chabagan.adapters.clock import SystemClock
-from chabagan.adapters.config_yaml import load_slo
+from chabagan.adapters.config_yaml import load_raw, load_slis, load_slo
 from chabagan.adapters.fixture.source import FixtureScenarioSource
 from chabagan.adapters.policy_yaml import load_agent_settings, load_policy, load_service_settings
 from chabagan.adapters.reasoning.agent_rules import RulesReasoner
@@ -24,6 +24,10 @@ from chabagan.core.agent import Agent
 from chabagan.adapters.reasoning.rules import RulesLogInterpreter
 from chabagan.adapters.remediation_sim import SimulatedClusterFactory
 from chabagan.adapters.store_sqlite import SqliteEventStore
+from chabagan.adapters.telemetry_source import TelemetrySource
+from chabagan.core.pipeline import AnalysisSettings
+from chabagan.core.slo import BurnTier
+from chabagan.core.slo72 import SliSpec
 from chabagan.core.incident import IncidentService
 from chabagan.core.ports import Clock
 
@@ -51,6 +55,10 @@ class Platform:
     clock: Clock
     reasoner_name: str = "rules"
     llm_timeout: float = 30
+    telemetry: Optional[TelemetrySource] = None
+    slis: tuple[SliSpec, ...] = ()
+    ladder: tuple[BurnTier, ...] = ()
+    analysis: AnalysisSettings = AnalysisSettings()
 
     def reasoner(self, name: Optional[str] = None):
         name = name or self.reasoner_name
@@ -85,5 +93,22 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
     service = IncidentService(store, scenarios, SimulatedClusterFactory(slo), clock, slo, policy,
                               RulesLogInterpreter(), load_service_settings())
     _, _, adapter, timeout = load_agent_settings()
+    telemetry = TelemetrySource(clock, base)
+    slis, ladder = load_slis()
     return Platform(service, scenarios, store, "corrected" if corrected else "part1", db, clock,
-                    os.environ.get("CHABAGAN_REASONER") or adapter, timeout)
+                    os.environ.get("CHABAGAN_REASONER") or adapter, timeout, telemetry, slis, ladder,
+                    analysis_settings(telemetry.config))
+
+
+def analysis_settings(telemetry_config: dict) -> AnalysisSettings:
+    """Analysis knobs from config/telemetry.yaml plus the safety patterns from config/slo.yaml."""
+    a = telemetry_config.get("analysis") or {}
+    safety = load_raw().get("safety") or {}
+    base = AnalysisSettings()
+    return AnalysisSettings(
+        emergency_pattern=str(safety.get("emergency_pattern", base.emergency_pattern)),
+        bot_patterns=base.bot_patterns + tuple(str(x) for x in safety.get("bot_author_patterns") or ()),
+        hold_minutes=int(a.get("hold_minutes", base.hold_minutes)),
+        max_queries=int(a.get("max_queries", base.max_queries)), max_items=int(a.get("max_items", base.max_items)),
+        lookback_hours=float(a.get("lookback_hours", base.lookback_hours)),
+        recent_episode_minutes=int(a.get("recent_episode_minutes", base.recent_episode_minutes)))

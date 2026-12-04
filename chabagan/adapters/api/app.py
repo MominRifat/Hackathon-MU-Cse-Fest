@@ -17,11 +17,13 @@ from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from chabagan.bootstrap import Platform, build
-from chabagan.core.errors import DomainError, NotFound
+from chabagan.core.errors import DomainError, InvalidInput, NotFound
+from chabagan.core.pipeline import run as run_pipeline
+from chabagan.core.slo72 import evaluate_all, openslo, prometheus_rules
 
 STATIC = Path(__file__).parent / "static"
 
@@ -108,6 +110,11 @@ class AutonomyChange(Actor):
 
 class AgentRun(BaseModel):
     reasoner: Optional[Literal["rules", "llm", "fault"]] = None
+
+
+class PortSwap(BaseModel):
+    port: Literal["metrics", "logs", "traces", "changes"]
+    adapter: str = Field(min_length=1)
 
 
 class PlanEdit(Actor):
@@ -319,6 +326,45 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
                 runs.setdefault(d["run"], {"run": d["run"], "steps": []})["summary"] = d
         flags = [{"seq": h["seq"], "at": h["at"], **h["data"]} for h in hist if h["type"] == "input_flagged"]
         return {"incident": incident_id, "runs": list(runs.values()), "flagged_inputs": flags}
+
+    # ------------------------------------------------------------- Part II: query ports and the 8-stage chain
+
+    @app.get("/advanced/scenarios")
+    def advanced_scenarios():
+        return plat().telemetry.list()
+
+    @app.get("/advanced/{scenario_id}/analysis")
+    def advanced_analysis(scenario_id: str):
+        """Collect -> Observe -> Correlate -> Attribute -> Decide -> Verify over the configured query ports."""
+        p = plat()
+        out = run_pipeline(p.telemetry.load(scenario_id), p.slis, p.ladder, p.analysis)
+        out["adapters"] = p.telemetry.ports
+        return out
+
+    @app.get("/advanced/{scenario_id}/slo")
+    def advanced_slo(scenario_id: str):
+        p = plat()
+        return evaluate_all(p.slis, p.telemetry.load(scenario_id).metrics, p.ladder)
+
+    @app.get("/slo/export")
+    def slo_export(format: Literal["prometheus", "openslo"] = Query("prometheus")):
+        p = plat()
+        import yaml  # the adapter layer may know YAML; the core returns plain dicts
+        if format == "prometheus":
+            text = yaml.safe_dump(prometheus_rules(p.slis, p.ladder), sort_keys=False, width=160)
+        else:
+            text = yaml.safe_dump_all(openslo(p.slis, p.ladder), sort_keys=False, width=160)
+        return PlainTextResponse(text, media_type="application/yaml")
+
+    @app.get("/telemetry/adapters")
+    def telemetry_adapters():
+        return plat().telemetry.status()
+
+    @app.post("/telemetry/adapters")
+    def telemetry_swap(body: PortSwap):
+        p = plat()
+        p.telemetry.swap(body.port, body.adapter)
+        return p.telemetry.status()
 
     @app.post("/approvals/expire")
     def expire():

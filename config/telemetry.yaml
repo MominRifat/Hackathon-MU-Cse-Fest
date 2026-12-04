@@ -1,0 +1,25 @@
+# CHA-BAGAN OPS AI - which adapter serves each query port (statement Section 19, "swap live").
+# Change one line (or set CHABAGAN_METRICS_ADAPTER=prometheus) and the same incident runs
+# against the live stack in pset_final/stack. No code changes.
+ports:
+  metrics: fixture   # fixture | prometheus   (PromQL)
+  logs: fixture      # fixture | loki         (LogQL)
+  traces: fixture    # fixture | tempo        (TraceQL)
+  changes: fixture   # fixture                (git, GitOps, Kubernetes audit, feature flags)
+
+backends:            # local, free; placeholders for your own stack
+  prometheus: http://127.0.0.1:9090
+  loki: http://127.0.0.1:3100
+  tempo: http://127.0.0.1:3200
+
+timeout_seconds: 5
+breaker:             # one per backend (bulkhead); an open breaker fails fast and labels degraded mode
+  failure_threshold: 3
+  reset_seconds: 30
+
+analysis:
+  hold_minutes: 5            # R12: the indicator must stay healthy this long after the cause is removed
+  max_queries: 80            # R9: bound on the platform's own query load per analysis
+  max_items: 20000
+  lookback_hours: 24         # how far back change sources are searched before the onset
+  recent_episode_minutes: 90 # an alert that cleared longer ago than this is history, not the incident

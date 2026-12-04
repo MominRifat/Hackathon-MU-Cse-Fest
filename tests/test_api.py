@@ -116,3 +116,17 @@ def test_agent_control_and_trajectory_over_http(tmp_path):
     assert_error(c.post("/control/autonomy", json={**IC, "action": "kubectl_delete", "level": "L3",
                                                    "reason": "x"}), 404, "NOT_FOUND")
     assert_error(c.post(f"/incidents/{iid}/agent/run", json={"reasoner": "shell"}), 422, "INVALID_INPUT")
+
+
+def test_part2_endpoints_and_port_swap(tmp_path):
+    c, _ = client(tmp_path)
+    ids = {s["id"] for s in c.get("/advanced/scenarios").json()}
+    assert set("IJKLMNOPQ") <= ids and "http2" in ids
+    r = c.get("/advanced/Q/analysis").json()
+    assert [s["stage"] for s in r["stages"]] == ["collect", "observe", "correlate", "attribute", "decide", "verify"]
+    assert r["attribute"]["flagged_inputs"] and r["adapters"]["metrics"] == "fixture"
+    assert "SLOBurn_" in c.get("/slo/export", params={"format": "prometheus"}).text
+    assert "openslo/v1" in c.get("/slo/export", params={"format": "openslo"}).text
+    assert_error(c.get("/advanced/Z/analysis"), 404, "NOT_FOUND")
+    assert_error(c.post("/telemetry/adapters", json={"port": "metrics", "adapter": "influx"}), 422, "INVALID_INPUT")
+    assert c.post("/telemetry/adapters", json={"port": "traces", "adapter": "tempo"}).json()["ports"]["traces"] == "tempo"

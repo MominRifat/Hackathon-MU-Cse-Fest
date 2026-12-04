@@ -64,3 +64,22 @@ def build_slo(raw: Mapping[str, Any], service: str) -> SLOConfig:
 
 def load_slo(service: str = "payments-api", path: Optional[Path] = None) -> SLOConfig:
     return build_slo(load_raw(path), service)
+
+
+def load_slis(path: Optional[Path] = None):
+    """The Part II indicators (R8) from the `slis:` section, as core SliSpec objects."""
+    from chabagan.core.slo72 import SliSpec
+    from chabagan.core.telemetry import Selector
+
+    raw = load_raw(path)
+    specs = []
+    for s in raw.get("slis") or []:
+        sel = lambda key: tuple(Selector.parse(x) for x in s.get(key) or ())  # noqa: E731
+        specs.append(SliSpec(
+            id=str(s["id"]), service=str(s["service"]), kind=str(s.get("kind", "availability")),
+            description=str(s.get("description", "")), good=sel("good"), bad=sel("bad"), total=sel("total"),
+            objective=float(s.get("objective", 0.999)), method=str(s.get("method", "occurrences")),
+            slice_good_ratio=float(s.get("slice_good_ratio", 0.95)), min_events=int(s.get("min_events", 0)),
+            onset_ratio=float(s.get("onset_ratio", 0.0))))
+    ladder = build_slo(raw, "payments-api").ladder
+    return tuple(specs), ladder
