@@ -198,9 +198,26 @@ def _flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
 
 
+def seed_state(data_dir: Path, archive: Path) -> bool:
+    """A clone with no data/ folder starts from the recorded state in seed/data.zip (made by scripts/make_seed.py).
+    Runs once: an existing data/ folder is never touched. CHABAGAN_SEED=0 starts empty instead."""
+    if data_dir.exists() or not archive.is_file() or os.environ.get("CHABAGAN_SEED", "1").strip() == "0":
+        return False
+    import zipfile
+    with zipfile.ZipFile(archive) as z:
+        root = data_dir.resolve()
+        for name in z.namelist():  # our own archive, checked all the same: nothing is written outside data/
+            if not (root / name).resolve().is_relative_to(root):
+                raise ValueError(f"{archive}: entry {name!r} leaves the data folder")
+        z.extractall(data_dir)
+    return True
+
+
 def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtures: Optional[Path] = None,
           clock: Optional[Clock] = None, service_name: str = "payments-api") -> Platform:
     load_dotenv()
+    if not db_path and not os.environ.get("CHABAGAN_DB"):  # the default store only; a named store is left alone
+        seed_state(ROOT / "data", ROOT / "seed" / "data.zip")
     db = db_path or os.environ.get("CHABAGAN_DB") or str(ROOT / "data" / "platform.db")
     corrected = _flag("CHABAGAN_CORRECTED") if corrected is None else corrected
     base = fixtures or (Path(os.environ["CHABAGAN_FIXTURES"]) if os.environ.get("CHABAGAN_FIXTURES") else None)

@@ -98,3 +98,23 @@ def test_two_inline_executions_are_one_effect_and_two_records(tmp_path, attempt)
     kinds = [h["type"] for h in records(a, iid)]
     assert sorted(kinds) == ["action_executed", "action_replayed"]
     assert a.service.get(iid)["status"] == "VERIFYING"
+
+
+def test_a_clone_starts_from_the_recorded_state_once(tmp_path, monkeypatch):
+    """seed/data.zip is unpacked into a missing data/ folder, never into an existing one, and not when switched off."""
+    import zipfile
+
+    from chabagan.bootstrap import seed_state
+
+    archive = tmp_path / "data.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("platform.db", b"store")
+        z.writestr("custom-scenarios/CUSTOM-001.json", "{}")
+    data = tmp_path / "data"
+    monkeypatch.setenv("CHABAGAN_SEED", "0")
+    assert seed_state(data, archive) is False and not data.exists()
+    monkeypatch.delenv("CHABAGAN_SEED")
+    assert seed_state(data, archive) is True
+    assert (data / "platform.db").read_bytes() == b"store" and (data / "custom-scenarios" / "CUSTOM-001.json").exists()
+    (data / "platform.db").write_bytes(b"mine")
+    assert seed_state(data, archive) is False and (data / "platform.db").read_bytes() == b"mine"
