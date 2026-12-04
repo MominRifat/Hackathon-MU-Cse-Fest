@@ -122,6 +122,7 @@
   .rail-link.on { background: linear-gradient(90deg, rgba(52, 211, 153, .26), rgba(34, 211, 238, .08)); color: #fff; box-shadow: inset 3px 0 0 #fbbf24; }
   .rail-link .count { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, .13); color: #e6f5ee; font-variant-numeric: tabular-nums; }
   .rail-link .count.need { background: #fbbf24; color: #2b1c00; box-shadow: 0 0 0 3px rgba(251, 191, 36, .22); }
+  .rail-link.off { opacity: .55; }
   .rail-link .ext { margin-left: auto; opacity: .55; width: 14px; height: 14px; }
   .rail-foot { border-top: 1px solid var(--rail-line); padding: 12px; }
   .operator { background: var(--rail-hover); border: 1px solid var(--rail-line); border-radius: 10px; padding: 10px; }
@@ -177,6 +178,8 @@
   .q-id { font: 600 13px var(--mono); }
   .q-sum { font-size: 12.5px; color: var(--muted); margin-top: 5px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .letter { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--sunken); border: 1px solid var(--line); font: 700 11.5px var(--mono); color: var(--ink-2); }
+  .letter { flex-shrink: 0; white-space: nowrap; }
+  .tag { display: inline-block; white-space: nowrap; font: 600 11.5px var(--mono); padding: 2px 8px; border-radius: 6px; background: var(--sunken); border: 1px solid var(--line); color: var(--ink-2); }
   .letter.lg { width: 38px; height: 38px; border-radius: 10px; font-size: 16px; background: var(--brand-soft); border-color: transparent; color: var(--brand-ink); }
   .pick:nth-child(4n+2) .letter.lg { background: var(--info-soft); color: var(--info); }
   .pick:nth-child(4n+3) .letter.lg { background: var(--violet-soft); color: var(--violet); }
@@ -189,7 +192,17 @@
   .page.still > * { animation: none; }
   @media (prefers-reduced-motion: reduce) { .page > * { animation: none; } }
 
-  /* --- small screens: the rail becomes a top strip, the queue stacks above the detail */
+  /* --- medium and small windows: the inbox and the incident take turns instead of sharing the width.
+     The inbox fills the page until an incident is opened; "All incidents" on the incident goes back. */
+  .back-list { display: none; margin-bottom: 12px; }
+  @media (max-width: 1200px) {
+    .workspace.with-queue { grid-template-columns: minmax(0, 1fr); }
+    .workspace.with-queue.has-detail .queue { display: none; }
+    .workspace.with-queue:not(.has-detail) #detail { display: none; }
+    .queue { border-right: 0; }
+    .back-list { display: inline-flex; }
+  }
+  /* --- small screens: the rail becomes a top strip */
   @media (max-width: 980px) {
     .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: auto; min-height: 100vh; }
     .rail { flex-direction: row; align-items: center; overflow-x: auto; }
@@ -197,13 +210,11 @@
     .rail-group, .rail-foot, .rail-brand span { display: none; }
     .rail-link { width: auto; white-space: nowrap; margin: 0; }
     .workspace.with-queue { grid-template-columns: minmax(0, 1fr); }
-    .queue { max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }
     .finder { min-width: 0; } .finder span, .finder kbd { display: none; }
     #detail { padding: 16px 14px 50px; overflow-y: visible; }
     .rail-brand { padding: 10px 12px; } .rail-brand b { white-space: nowrap; }
     .topbar { padding: 10px 14px; gap: 8px; } .topbar .crumb { display: none; }
     .stage, .workspace { min-height: auto; }
-    .queue { max-height: 260px; }
   }
   @media (max-width: 620px) {
     #health { display: none; }
@@ -319,12 +330,13 @@
   th { color: var(--muted); font-weight: 600; font-size: 11.5px; background: var(--surface-2); white-space: nowrap; }
   tr:last-child td { border-bottom: 0; }
   tr.click { cursor: pointer; } tr.click:hover td { background: var(--surface-2); }
+  td:first-child { white-space: nowrap; overflow-wrap: normal; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .wide td:nth-child(1), .wide td:nth-child(2), .wide td:nth-child(3) { white-space: nowrap; overflow-wrap: normal; }
   .wide td:nth-child(4) { min-width: 220px; } .wide td:nth-child(5) { min-width: 190px; }
   .kv { display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 9px 14px; font-size: 13.5px; }
   .kv > div:nth-child(odd) { color: var(--muted); font-size: 12.5px; font-weight: 600; }
-  .diff { display: inline-flex; align-items: center; gap: 7px; font: 12.5px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+  .diff { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font: 12.5px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
   .diff .was { color: var(--ok); text-decoration: line-through; } .diff .now { color: var(--bad); font-weight: 700; }
   .diff.heal .was { color: var(--bad); text-decoration: none; } .diff.heal .now { color: var(--ok); }
   code { font: 12px var(--mono); background: var(--sunken); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); }
@@ -336,7 +348,7 @@
 
   /* guards, bars, topology */
   .guards { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .guard { font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); display: inline-flex; gap: 6px; align-items: center; }
+  .guard { font-size: 12px; line-height: 1.4; text-align: left; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); display: inline-flex; gap: 6px; align-items: center; }
   .guard.pass { color: var(--ok); } .guard.hold { background: var(--warn-soft); color: var(--warn); border-color: transparent; font-weight: 600; } .guard.refuse { background: var(--bad-soft); color: var(--bad); border-color: transparent; font-weight: 600; }
   .bar { height: 7px; background: var(--sunken); border-radius: 99px; overflow: hidden; margin-top: 6px; border: 1px solid var(--line); }
   .bar > i { display: block; height: 100%; background: var(--grad); border-radius: 99px; }
@@ -702,6 +714,7 @@ async function route() {
   document.title = `${current || v.title} · CHA-BAGAN OPS AI`;
   document.querySelectorAll("[data-nav]").forEach(b => b.classList.toggle("on", b.dataset.nav === S.view));
   $("workspace").classList.toggle("with-queue", S.view === "incidents");
+  $("workspace").classList.toggle("has-detail", S.view === "incidents" && !!S.arg);  /* narrow windows show one pane at a time */
   try { await v.fn(S.arg); } catch (e) { errorPanel(e); }
 }
 /* refresh(): redraw what can have changed after a write */
@@ -717,6 +730,8 @@ async function init() {
   STATUSES.forEach(s => $("filter").insertAdjacentHTML("beforeend", `<option value="${s}">${s.replace(/_/g, " ")}</option>`));
   document.querySelectorAll("[data-nav]").forEach(b => b.onclick = () => go(b.dataset.nav));
   $("navGrafana").href = `http://${location.hostname}:3001/d/chabagan-ops`;
+  $("navGrafana").onclick = (e) => { if (S.grafanaUp === false) { e.preventDefault(); grafanaHelp(); } };
+  grafanaProbe(); setInterval(grafanaProbe, 20000);
   $("filter").onchange = renderIncidentList;
   $("incSearch").oninput = renderIncidentList;
   $("role").onchange = updateRoleBadge;
@@ -748,6 +763,23 @@ async function init() {
   }, 6000);
 }
 
+/* Grafana is a separate, optional container. The link is followed only when it answers; otherwise the
+   operator is told how to start it instead of landing on a browser error page. */
+async function grafanaProbe() {
+  try { await fetch(`http://${location.hostname}:3001/api/health`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(3000) }); S.grafanaUp = true; }
+  catch (e) { S.grafanaUp = false; }
+  $("navGrafana").classList.toggle("off", !S.grafanaUp);
+  $("navGrafana").title = S.grafanaUp ? "Open the live dashboard" : "Grafana is not running. Click to see how to start it.";
+}
+function grafanaHelp() {
+  askModal({ title: "Grafana is not running", readOnlyHtml: `
+    <p style="margin-top:0">The dashboard is served by an optional Grafana container on port 3001, and nothing is answering there. The platform itself does not need it.</p>
+    <h4 style="margin:14px 0 6px">Start it</h4>
+    <p class="muted small" style="margin:0 0 6px">Docker Desktop must be running. From the project folder:</p>
+    <pre><code>docker compose -f deploy/observability/docker-compose.yml up -d</code></pre>
+    <p class="muted small">Grafana takes about ten seconds to come up. This link checks again by itself.</p>
+    <div class="row"><button type="button" onclick="grafanaProbe().then(() => { if (S.grafanaUp) { $('appModal').close(); window.open($('navGrafana').href, '_blank', 'noopener'); } else toast('Still not answering', 'Port 3001 did not respond.', true); })">Check again</button></div>` });
+}
 async function health() {
   try {
     const h = await api("GET", "/health");
@@ -783,7 +815,7 @@ function renderIncidentList() {
   const shown = S.list.filter(i => matchesFilter(i, f) && (!q || `${i.id} ${i.scenario} ${i.summary || ""} ${i.severity || ""} ${i.status}`.toLowerCase().includes(q)));
   $("list").innerHTML = (S.list.length ? `<div class="q-count">${shown.length} of ${S.list.length} incidents</div>` : "") + (shown.slice().reverse().map(i => `
     <button class="q-item ${i.id === current ? "active" : ""}" data-id="${esc(i.id)}">
-      <div class="q-top"><span class="letter" title="Scenario ${esc(i.scenario)}">${esc(i.scenario)}</span><span class="q-id">${esc(i.id)}</span><span style="margin-left:auto" class="row">${sevChip(i.severity)}</span></div>
+      <div class="q-top">${scenarioBadge(i.scenario)}<span class="q-id">${esc(i.id)}</span><span style="margin-left:auto" class="row">${sevChip(i.severity)}</span></div>
       <div style="margin-top:6px">${statusChip(i.status)}</div>
       <div class="q-sum">${esc(i.summary || "")}</div>
     </button>`).join("") || `<div class="empty small">${f || q ? "No incident matches." : "No incidents yet."}</div>`);
@@ -803,6 +835,15 @@ function launcher() {
 }
 /* One scenario card. Lettered scenarios (A to Q) show their letter; named variants show a short tag (V1, V2 ...) and their id. */
 const isVariant = (s) => String(s.id).length > 2;
+/* The mark for a scenario wherever one is named. A letter (A to Q) is a square badge. A named variant is too
+   long for a square: small, it is a one-line tag with the full name; large, it is its short tag (V1, V2 ...). */
+function scenarioBadge(id, large) {
+  id = String(id == null ? "" : id);
+  if (id.length <= 2) return `<span class="letter ${large ? "lg" : ""}" title="Scenario ${esc(id)}">${esc(id)}</span>`;
+  if (!large) return `<span class="tag" title="Variant scenario ${esc(id)}">${esc(id)}</span>`;
+  const n = S.adv.filter(isVariant).findIndex(v => v.id === id);
+  return `<span class="letter lg" title="Variant scenario ${esc(id)}">${n >= 0 ? "V" + (n + 1) : "V"}</span>`;
+}
 const scenarioPick = (s, attr, tag) => {
   const reqs = (s.requirements || (s.requirement ? [s.requirement] : [])).map(esc);
   const meta = [isVariant(s) ? `<code>${esc(s.id)}</code>` : "", ...reqs, s.counts ? `${Number(s.counts.request_observations || 0).toLocaleString()} requests` : ""].filter(Boolean).join(" · ");
@@ -920,7 +961,7 @@ async function overviewView() {
     </div>`)}
 
   ${L.length ? card("Latest incidents", `<div class="scroll"><table><tr><th>Incident</th><th>Scenario</th><th>Severity</th><th>Status</th><th>Summary</th></tr>
-    ${L.slice().reverse().slice(0, 6).map(i => `<tr class="click" onclick="go('incidents/${esc(i.id)}')"><td><b>${esc(i.id)}</b></td><td><span class="letter">${esc(i.scenario)}</span></td><td>${sevChip(i.severity)}</td><td>${statusChip(i.status)}</td><td class="muted">${esc((i.summary || "").slice(0, 120))}</td></tr>`).join("")}</table></div>`,
+    ${L.slice().reverse().slice(0, 6).map(i => `<tr class="click" onclick="go('incidents/${esc(i.id)}')"><td><b>${esc(i.id)}</b></td><td>${scenarioBadge(i.scenario)}</td><td>${sevChip(i.severity)}</td><td>${statusChip(i.status)}</td><td class="muted">${esc((i.summary || "").slice(0, 120))}</td></tr>`).join("")}</table></div>`,
     { right: `<button class="ghost sm" onclick="go('incidents')">All incidents</button>` }) : ""}
 
   ${S.scenarios.length ? card("Part I scenarios", scenarioGrid(S.scenarios, "data-open"), { req: "A–H", right: `<span class="muted small">opens an incident</span>` }) : ""}
@@ -1011,10 +1052,11 @@ function render(inc) {
   const pane = (id, html) => `<div data-pane="${id}" ${S.tab === id ? "" : "hidden"}>${html}</div>`;
 
   page(`
+  <button class="ghost sm back-list" onclick="go('incidents')">&larr; All incidents</button>
   <section class="card" data-incident="${esc(inc.id)}">
     <div class="card-b">
       <div class="head">
-        <span class="letter lg" title="Scenario ${esc(inc.scenario)}">${esc(inc.scenario)}</span>
+        ${scenarioBadge(inc.scenario, true)}
         <div class="grow"><div class="row"><span class="title">${esc(inc.id)}</span>${sevChip(inc.severity)} ${statusChip(st)}</div>
           <div class="muted small">${esc(inc.severity_reason)}</div></div>
         <button class="ghost sm" onclick="viewPir('/incidents/${esc(inc.id)}/pir', 'Post-incident review · ${esc(inc.id)}')">Post-incident review</button>
@@ -1288,7 +1330,7 @@ async function analysisView(id) {
   page(picker + `
   <section class="card"><div class="card-b">
     <div class="head">
-      <span class="letter lg">${esc(String(r.scenario).slice(0, 2))}</span>
+      ${scenarioBadge(r.scenario, true)}
       <div class="grow"><div class="row"><span class="title">${esc(r.title)}</span>${chip(a.status || "", a.status === "attributed" ? "ok" : "warn")}${chip("confidence " + (conf.label || ""), conf.label === "high" ? "ok" : "warn")}${a.learned ? chip("ranking updated by " + a.learned.correction_id, "violet") : ""}</div>
         <div class="muted small">${(conf.reasons || []).map(esc).join(" · ")}</div></div>
       <button class="ghost sm" onclick="viewPir('/advanced/${encodeURIComponent(r.scenario)}/pir', 'Post-incident review · scenario ${esc(r.scenario)}')">Post-incident review</button>
@@ -1401,7 +1443,7 @@ async function sagasView(id) {
   }
   const rows = await api("GET", "/sagas");
   page(card("Git remediation sagas", rows.length ? `<div class="scroll"><table><tr><th>Saga</th><th>Scenario</th><th>Status</th><th>Current step</th></tr>
-    ${rows.map(r => `<tr class="click" onclick="go('sagas/${esc(r.saga_id)}')"><td><b>${esc(r.saga_id)}</b></td><td><span class="letter">${esc(r.scenario)}</span></td><td>${chip(r.status, r.status === "completed" ? "ok" : "")}</td><td class="muted">${esc(r.current || "")}</td></tr>`).join("")}</table></div>`
+    ${rows.map(r => `<tr class="click" onclick="go('sagas/${esc(r.saga_id)}')"><td><b>${esc(r.saga_id)}</b></td><td>${scenarioBadge(r.scenario)}</td><td>${chip(r.status, r.status === "completed" ? "ok" : "")}</td><td class="muted">${esc(r.current || "")}</td></tr>`).join("")}</table></div>`
     : `<div class="empty"><b>No sagas yet</b>Run an analysis that ends in an attribution, then open a saga from it.<br><button onclick="go('analysis')">Go to analysis</button></div>`, { req: "R11" }));
 }
 async function sagaRefresh(id) {
