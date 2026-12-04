@@ -36,12 +36,18 @@ python -m chabagan.cli B --corrected
 
 Optional settings are listed in [.env.example](.env.example). `.env` is never committed.
 
+**Identity.** With nothing configured the console and API are in demo mode: the actor and role are whatever
+the caller states, and are not verified. To bind roles to credentials, set `CHABAGAN_OPERATOR_TOKENS`
+(format in `.env.example`). Every state-changing request then needs `Authorization: Bearer <token>`, the
+role comes from the token, and a body that claims a different actor or role is refused with 403. The
+console shows a token field in that mode.
+
 ## Check it
 
 ```bash
 pip install -r requirements-dev.txt
 python -m ruff check .
-python -m pytest -q            # 202 tests, about 5 minutes
+python -m pytest -q            # 207 tests, about 5 minutes
 ```
 
 The same two commands run in CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
@@ -113,5 +119,7 @@ flowchart LR
 ## Limits
 
 - The monitored cluster is modelled, as stated above.
+- Roles are not verified in the default demo mode. Operator tokens (above) close that, but they are shared
+  secrets from the environment, not single sign-on; reads stay open in both modes.
 - The CI workflow is in the repository; its run on GitHub has not been checked from this machine.
 - `scripts/r17_demo.py` was rewritten during lint cleanup and has not been re-run since.

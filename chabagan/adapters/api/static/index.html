@@ -130,6 +130,8 @@
     width: 100%; background: rgba(0, 0, 0, .32); color: #fff; border: 1px solid var(--rail-line); border-radius: 7px;
     padding: 5px 8px; font: inherit; font-size: 12.5px; margin-bottom: 8px;
   }
+  .operator [hidden] { display: none; }
+  .operator input:disabled, .operator select:disabled { opacity: .7; cursor: not-allowed; }
   .operator .cap { font-size: 11.5px; display: flex; align-items: center; gap: 6px; color: #9fe0bf; }
   .operator .cap.limited { color: #f5c869; }
   .rail-tools { display: flex; gap: 6px; margin-top: 10px; }
@@ -456,6 +458,10 @@
           <option value="incident-commander">incident-commander</option>
           <option value="platform">platform</option>
         </select>
+        <div id="tokenBox" hidden>
+          <label for="token">Operator token</label>
+          <input id="token" type="password" autocomplete="off" placeholder="paste, then press Enter">
+        </div>
         <div class="cap" id="roleCap"></div>
       </div>
       <div class="rail-tools">
@@ -577,7 +583,9 @@ function fmtTime(iso) {
 }
 
 async function api(method, path, body) {
-  const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const headers = { "Content-Type": "application/json" }, token = sessionStorage.getItem("chabagan_token");
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new Error(data.message || res.statusText); e.body = data; e.status = res.status; throw e; }
   return data;
@@ -616,9 +624,27 @@ const toggleTheme = () => { const t = document.documentElement.getAttribute("dat
 setTheme(localStorage.getItem("chabagan_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 
 function updateRoleBadge() {
-  const limited = $("role").value === "platform";
-  $("roleCap").className = "cap" + (limited ? " limited" : "");
-  $("roleCap").innerHTML = `<span class="dot"></span>${limited ? "Can read and propose, not approve" : "Can approve and close"}`;
+  const limited = $("role").value === "platform", locked = S.identity && S.identity.required && !S.identity.authenticated;
+  $("roleCap").className = "cap" + (limited || locked ? " limited" : "");
+  $("roleCap").innerHTML = `<span class="dot"></span>${locked ? "Read only until a valid token is entered" : limited ? "Can read and propose, not approve" : "Can approve and close"}`;
+}
+/* Identity. In demo mode the two fields above are free text. When the instance requires operator tokens,
+   the actor and role come from the token: the fields are filled from it and cannot be edited. */
+async function loadIdentity() {
+  const id = S.identity = await api("GET", "/identity").catch(() => ({ required: false }));
+  $("tokenBox").hidden = !id.required;
+  $("actor").disabled = $("role").disabled = !!id.required;
+  if (id.authenticated) {
+    $("actor").value = id.actor;
+    if (![...$("role").options].some(o => o.value === id.role)) $("role").add(new Option(id.role, id.role));
+    $("role").value = id.role;
+  }
+  updateRoleBadge();
+}
+async function setToken(value) {
+  if (value) sessionStorage.setItem("chabagan_token", value); else sessionStorage.removeItem("chabagan_token");
+  await loadIdentity();
+  if (value) toast(S.identity.authenticated ? "Signed in" : "Token not recognised", S.identity.authenticated ? `${S.identity.actor}, ${S.identity.role}` : "Check the token and try again.", !S.identity.authenticated);
 }
 
 /* Modal: askModal({title, fields}) resolves to the field values, or null when cancelled.
@@ -693,7 +719,9 @@ async function init() {
   $("navGrafana").href = `http://${location.hostname}:3001/d/chabagan-ops`;
   $("filter").onchange = renderIncidentList;
   $("incSearch").oninput = renderIncidentList;
-  $("role").onchange = updateRoleBadge; updateRoleBadge();
+  $("role").onchange = updateRoleBadge;
+  $("token").onchange = () => setToken($("token").value.trim());
+  await loadIdentity();
   $("themeBtn").onclick = toggleTheme;
   $("newIncident").onclick = launcher;
   $("finder").onclick = paletteOpen;

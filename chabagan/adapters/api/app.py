@@ -4,9 +4,10 @@ Thin by design: it parses requests, calls the IncidentService and maps typed
 domain errors to HTTP. Every error body has the Section 12 shape
 {"error", "message", "detail"} (plus "state" when a record was left as it was).
 
-Identity: the demo passes actor and role in the request body. A real
-deployment would take them from an identity provider; the service already
-refuses the agent identity for human decisions.
+Identity: by default (demo mode) the caller states actor and role in the
+request body and is believed. With CHABAGAN_OPERATOR_TOKENS set, both come from
+a bearer token and a body that claims otherwise is refused (see auth.py). The
+service refuses the agent identity for human decisions in either mode.
 
     uvicorn chabagan.adapters.api.app:app --port 8000
 """
@@ -22,6 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from chabagan.adapters.api.auth import OperatorAuth, operators_from_env
 from chabagan.bootstrap import Platform, build
 from chabagan.core.errors import DomainError, NotFound, Unavailable
 from chabagan.core.incident import scoped_key
@@ -154,7 +156,9 @@ class PlanEdit(Actor):
     reason: str = Field(min_length=1)
 
 
-def create_app(platform: Optional[Platform] = None) -> FastAPI:
+def create_app(platform: Optional[Platform] = None,
+               operators: Optional[dict[str, tuple[str, str]]] = None) -> FastAPI:
+    """operators: {token: (actor, role)}. None reads CHABAGAN_OPERATOR_TOKENS; empty means demo mode."""
     app = FastAPI(title="CHA-BAGAN OPS AI", version="0.4.0",
                   description="Observe -> attribute -> decide -> remediate -> verify, with a human at every "
                               "irreversible step.")
@@ -176,6 +180,20 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
         return JSONResponse(status_code=422, content={
             "error": "INVALID_INPUT", "message": f"{where or 'request'}: {first.get('msg', 'invalid')}",
             "detail": f"correct the field '{where}' and resend"})
+
+    # ------------------------------------------------------------- identity (optional; off in demo mode)
+    # Added before the request observer, so it sits inside it: a refused request is still measured.
+    known = operators_from_env() if operators is None else operators
+    app.add_middleware(OperatorAuth, operators=known)
+
+    @app.get("/identity")
+    def identity(request: Request):
+        """Whether operator tokens are required here, and who the presented token belongs to."""
+        ident = OperatorAuth(None, known).identify(request.headers.get("authorization", "")) if known else None
+        return {"required": bool(known), "authenticated": ident is not None,
+                "actor": ident[0] if ident else None, "role": ident[1] if ident else None,
+                "note": "role comes from the token" if known else
+                        "demo mode: actor and role are stated by the caller and are not verified"}
 
     # ------------------------------------------------------------- R13: every request measured and traced
 
