@@ -47,8 +47,11 @@ from chabagan.core.learning import load_feedback
 from chabagan.core.notify import from_payload
 from chabagan.core.pipeline import run as run_pipeline
 from chabagan.core.ports import Clock
+from chabagan.core.release import ReleaseService, ReleaseSettings, RoutedRemediation, RoutedScenarios
+from chabagan.adapters.release_local import HttpOwnTelemetry, LocalProcessDeployer, fault_for
+from chabagan.adapters.release_remediation import OwnDeploymentFactory
 from chabagan.core.resilience import CircuitBreaker
-from chabagan.core.selfobs import AlertBook, RequestStats, SpanRecorder, eval_worker
+from chabagan.core.selfobs import AlertBook, RequestLog, RequestStats, SpanRecorder, eval_worker
 from chabagan.core.worker import Permanent, Worker, WorkerSettings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +88,11 @@ class Platform:
     requests: Optional[RequestStats] = None
     alerts: Optional[AlertBook] = None
     sagas: Optional[SagaService] = None
+    releases: Optional[ReleaseService] = None   # 14A: set when a deployer is configured
+    version: str = "v1"
+    request_log: Optional[RequestLog] = None
+    fault: Optional[dict] = None   # the declared demo defect of this version, if any
+    fault_hits: int = 0
     git: Optional[LocalGitPullRequests] = None
     notifier: Any = None
     llm_breaker: Optional[CircuitBreaker] = None
@@ -140,7 +148,12 @@ class Platform:
         def notify(m):
             return dict(self.notifier.send(from_payload(dict(m.payload))))
 
-        return {"action.execute": execute, "saga.advance": saga, "notify": notify}
+        def release(m):
+            if self.releases is None:
+                raise Permanent("no deployer is configured on this worker", {"error": "NO_DEPLOYER"})
+            return self.releases.advance(m.payload["release_id"], int(m.payload.get("step", 0)))
+
+        return {"action.execute": execute, "saga.advance": saga, "notify": notify, "release.advance": release}
 
     def make_worker(self, name: Optional[str] = None) -> Worker:
         w = self.runtime.get("worker", {})
@@ -227,7 +240,39 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
                              SagaSettings(hold_minutes=int(g.get("hold_minutes", 5)),
                                           approval_timeout_minutes=float(g.get("approval_timeout_minutes", 30)),
                                           human_roles=settings.human_roles), settings.agent_actor)
+    plat.version = os.environ.get("CHABAGAN_VERSION") or "v1"
+    r = rt.get("release", {})
+    plat.fault = fault_for(plat.version)
+    plat.request_log = RequestLog(clock, instance, plat.version, str(r.get("service", "chabagan-api")))
+    if (os.environ.get("CHABAGAN_DEPLOYER") or r.get("deployer") or "none") == "local":
+        deployer = LocalProcessDeployer(_path(r.get("state_file", "data/release/instances.json")),
+                                        r.get("instances") or [])
+        attach_releases(plat, deployer, HttpOwnTelemetry(deployer), release_settings(r, settings.human_roles))
     return plat
+
+
+def release_settings(r: dict, human_roles: tuple = ("sre-oncall", "incident-commander")) -> ReleaseSettings:
+    d = ReleaseSettings()
+    return ReleaseSettings(service=str(r.get("service", d.service)), bake_seconds=float(r.get("bake_seconds", d.bake_seconds)),
+                           min_requests=int(r.get("min_requests", d.min_requests)),
+                           max_bakes=int(r.get("max_bakes", d.max_bakes)),
+                           max_error_ratio=float(r.get("max_error_ratio", d.max_error_ratio)),
+                           verify_hold_seconds=float(r.get("verify_hold_seconds", d.verify_hold_seconds)),
+                           measured_at=load_slo(str(r.get("service", d.service))).measured_at,
+                           human_roles=tuple(human_roles))
+
+
+def attach_releases(plat: Platform, deployer, telemetry, settings: ReleaseSettings) -> ReleaseService:
+    """Make the platform's own deployment a thing incidents can be about (14A): a halted release loads
+    as a scenario bundle, is measured with the service's own SLO, and is remediated on the deployment."""
+    svc = plat.service
+    releases = ReleaseService(plat.store, plat.clock, deployer, telemetry, settings,
+                              open_incident=lambda release_id, actor: svc.open_incident(release_id, actor))
+    svc.slos[settings.service] = load_slo(settings.service)
+    svc.scenarios = RoutedScenarios(svc.scenarios, lambda: releases)
+    svc.remediation = RoutedRemediation(svc.remediation, OwnDeploymentFactory(releases))
+    plat.releases = releases
+    return releases
 
 
 def _path(p) -> Path:

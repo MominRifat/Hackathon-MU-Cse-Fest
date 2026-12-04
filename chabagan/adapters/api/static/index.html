@@ -98,7 +98,7 @@
     </div>
     <div class="panel">
       <h2>Platform itself (R13, R17)</h2>
-      <div class="row"><button id="metaBtn">Meta view</button><button id="sagaList" class="ghost">Git sagas</button></div>
+      <div class="row"><button id="metaBtn">Meta view</button><button id="sagaList" class="ghost">Git sagas</button><button id="relBtn" class="ghost">Releases</button></div>
       <p class="muted" id="metaNote" style="margin:6px 0 0;font-size:12px"></p>
     </div>
     <div class="panel">
@@ -156,6 +156,7 @@ async function init() {
   $("advRun").onclick = () => advanced($("adv").value);
   $("metaBtn").onclick = metaView;
   $("sagaList").onclick = sagaList;
+  $("relBtn").onclick = releasesView;
   try { const r = await api("GET", "/ready"); $("metaNote").textContent = `served by ${r.instance} · ${r.mode}`; } catch (e) { $("metaNote").textContent = "not ready: " + ((e.body || {}).mode || e.message); }
   await refresh();
   setInterval(health, 5000); health();
@@ -427,6 +428,31 @@ async function sagaAbort(id) {
   try { await api("POST", `/sagas/${id}/abort`, { ...who(), reason }); sagaRefresh(id); }
   catch (e) { const b = e.body || {}; toast(`${e.status} ${b.error || ""}`, `${b.message || e.message} — ${b.detail || ""}`, true); }
 }
+// ------------------------------------------------------------- 14A: rolling release of this application
+async function releasesView() {
+  current = null;
+  const r = await api("GET", "/releases");
+  const dep = r.deployment.map(i => chipS(`${i.name}: ${i.version}`, "ok")).join(" ");
+  const rows = r.releases.map(x => `<li><a href="#" onclick="releaseShow('${esc(x.id)}');return false">${esc(x.id)}</a> ${esc(x.from_version)} → ${esc(x.to_version)} ${chipS(x.status, x.status === "COMPLETED" ? "ok" : x.status === "ROLLING" || x.status === "BAKING" ? "" : "warn")} by ${esc(x.actor)}${x.incident_id ? ` · incident <a href="#" onclick="current='${esc(x.incident_id)}';refresh();return false">${esc(x.incident_id)}</a>` : ""}</li>`).join("");
+  $("detail").innerHTML = `<div class="panel"><h2>Releases of this application (14A)</h2>
+    <p class="muted">served by ${esc(r.instance)} running ${esc(r.version)}. A release replaces one instance at a time and watches the new version's own requests before the next; a failing release stops and becomes an incident, and its rollback is that incident's roll_back step (the R5 path: approval, worker, idempotency, verification).</p>
+    ${r.configured ? `<p>${dep}</p><div class="row"><input id="relVersion" placeholder="version, e.g. v1.1" size="16"><input id="relMsg" placeholder="message" size="24"><button onclick="releaseStart()">Start rolling release</button><button class="ghost" onclick="releasesView()">Refresh</button></div><ul>${rows || "<li class='muted'>no release yet</li>"}</ul>`
+      : `<p>${chipS("not configured on this instance", "warn")} start the instances with <code>python scripts/release_demo.py --keep</code> (release.deployer: local).</p>`}
+    <div id="relDetail"></div></div>`;
+}
+async function releaseStart() {
+  try {
+    const v = await api("POST", "/releases", { ...who(), version: $("relVersion").value.trim(), message: $("relMsg").value });
+    toast("Release started", `${v.id}: ${v.from_version} → ${v.to_version}`);
+    await releasesView(); releaseShow(v.id);
+  } catch (e) { toast(e.body?.error || "Refused", (e.body?.message || e.message) + (e.body?.detail ? " — " + e.body.detail : ""), true); }
+}
+async function releaseShow(id) {
+  const v = await api("GET", "/releases/" + encodeURIComponent(id));
+  $("relDetail").innerHTML = `<h2>${esc(v.id)} ${chipS(v.status)}</h2><p>${v.deployment.map(i => chipS(`${i.name}: ${i.version}`)).join(" ")}</p>
+    <table><tr><th>at</th><th>event</th><th>actor</th><th>note</th></tr>${v.history.map(h => `<tr><td>${esc(h.at.slice(11, 19))}</td><td>${esc(h.event)}</td><td>${esc(h.actor)}</td><td>${esc(h.note)}</td></tr>`).join("")}</table>`;
+}
+
 async function sagaList() {
   current = null;
   const rows = await api("GET", "/sagas");

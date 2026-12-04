@@ -21,14 +21,16 @@ from chabagan.core.analysis import (Analysis, ScenarioBundle, analyse, attributi
                                     indicator_record)
 from chabagan.core.attribution import ATTRIBUTED, KIND_CONFIG, KIND_UPSTREAM, KIND_WORKLOAD, Attribution
 from chabagan.core.errors import (ActionRefused, ApprovalRequired, DuplicateKey, Forbidden, InvalidInput,
-                                  InvalidTransition, NotFound, RecentHumanChange, Unavailable, VerificationRequired)
+                                  InvalidTransition, NotFound, RecentHumanChange, Unavailable, VerificationPending,
+                                  VerificationRequired)
 from chabagan.core.indicator import compute_from_requests
 from chabagan.core.lifecycle import (ATTRIBUTED as S_ATTRIBUTED, ATTRIBUTING, AWAITING_APPROVAL, DETECTED, ESCALATED,
                                      EXECUTING, NEEDS_REVIEW, PLANNING, RESOLVED, VERIFYING, IncidentState, fold)
 from chabagan.core.planner import Plan, PlanStep, build_plan, candidates
 from chabagan.core.learning import matching_plan_correction, plan_corrections
 from chabagan.core.notify import notifications_for
-from chabagan.core.ports import (AuditStore, Clock, LogInterpreter, NewEvent, OutboxMessage, RemediationFactory,
+from chabagan.core.ports import (AuditStore, Clock, LogInterpreter, NewEvent, ObservationPending, OutboxMessage,
+                                 RemediationFactory,
                                  ScenarioSource)
 from chabagan.core.safety import AUTONOMY_LEVELS, REFUSE, SafetyContext, SafetyDecision, SafetyPolicy, build_context, evaluate
 from chabagan.core.slo import SLOConfig
@@ -89,12 +91,14 @@ def _blocking(decision: SafetyDecision) -> list[dict[str, Any]]:
 class IncidentService:
     def __init__(self, store: AuditStore, scenarios: ScenarioSource, remediation: RemediationFactory, clock: Clock,
                  slo: SLOConfig, policy: SafetyPolicy, interpreter: LogInterpreter,
-                 settings: ServiceSettings = ServiceSettings()):
+                 settings: ServiceSettings = ServiceSettings(),
+                 slos: Optional[Mapping[str, SLOConfig]] = None):
         self.store = store
         self.scenarios = scenarios
         self.remediation = remediation
         self.clock = clock
         self.slo = slo
+        self.slos = dict(slos or {})  # other services with their own SLO (14A: the platform itself)
         self.policy = policy
         self.interpreter = interpreter
         self.settings = settings
@@ -176,8 +180,17 @@ class IncidentService:
     def _scenario(self, scenario_id: str) -> tuple[ScenarioBundle, Analysis]:
         if scenario_id not in self._analyses:
             bundle = self.scenarios.load(scenario_id)
-            self._analyses[scenario_id] = (bundle, analyse(bundle, self.slo, self.interpreter))
+            self._analyses[scenario_id] = (bundle, analyse(bundle, self._slo(bundle), self.interpreter))
         return self._analyses[scenario_id]
+
+    def _slo(self, bundle: ScenarioBundle) -> SLOConfig:
+        """The SLO of the bundle's service. An unknown service is an error, never the default."""
+        if not bundle.service or bundle.service == self.slo.service:
+            return self.slo
+        if bundle.service not in self.slos:
+            raise InvalidInput(f"no SLO is configured for service {bundle.service!r}",
+                               detail="add it under services: in config/slo.yaml")
+        return self.slos[bundle.service]
 
     def _human(self, actor: Optional[str], role: Optional[str], permission: str) -> None:
         if not actor or not isinstance(actor, str):
@@ -667,36 +680,41 @@ class IncidentService:
             return dict(st.verification)
         bundle, an = self._scenario(st.scenario)
         world = self.remediation(bundle, self._applied(st))
+        slo = self._slo(bundle)
+        hold = float(getattr(world, "hold_seconds", None) or self.settings.verification_hold_seconds)
         try:
-            tel = world.observe(self.settings.verification_hold_seconds)
+            tel = world.observe(hold)
+        except ObservationPending as exc:  # not a failure: the incident simply is not verifiable yet
+            raise VerificationPending("the recovery cannot be judged yet", detail=f"{exc}; the incident stays "
+                                      f"{st.status}; verify again after the hold", state=st.status) from exc
         except Exception as exc:
             self._append(st, [NewEvent("processing_failed", actor, role, f"telemetry unavailable: {exc}",
                                        {"stage": "verification", "error": str(exc)})])
             raise Unavailable("the indicator cannot be observed", detail=f"{exc}; the incident stays {st.status}; "
                               "retry verification or review manually", state=st.status) from exc
-        res = compute_from_requests(tel.observations, tel.window, self.slo)
+        res = compute_from_requests(tel.observations, tel.window, slo)
         last = next(e.data for e in reversed(st.events) if e.event_type == "action_executed")
         allowed = an.budget.allowed_failures
         charged = an.by_requests.user_errors + res.user_errors
         data = {
             "idempotency_key": last["idempotency_key"],
-            "hold_seconds": self.settings.verification_hold_seconds,
+            "hold_seconds": hold,
             "window": {"start": _iso(tel.window.start), "end": _iso(tel.window.end)},
-            "sli_before": an.by_requests.indicator, "sli_after": res.indicator, "objective": self.slo.objective,
+            "sli_before": an.by_requests.indicator, "sli_after": res.indicator, "objective": slo.objective,
             "user_visible_after": [res.user_errors, res.user_total],
             "simulated": any(getattr(o, "id", "").startswith("SIM-") for o in tel.observations[:1]),
             "failures_charged": charged,
             "budget_consumed": None if allowed <= 0 else charged / allowed,
             "budget_assumption": an.budget.assumption,
         }
-        recovered = res.indicator is not None and res.indicator >= self.slo.objective
+        recovered = res.indicator is not None and res.indicator >= slo.objective
         if recovered:
             self._append(st, [NewEvent("recovery_verified", actor, role,
-                                       f"SLI {res.indicator:.4%} >= objective {self.slo.objective:.3%} held for "
-                                       f"{self.settings.verification_hold_seconds:g}s", data)])
+                                       f"SLI {res.indicator:.4%} >= objective {slo.objective:.3%} held for "
+                                       f"{hold:g}s", data)])
             return {**data, "recovered": True, "status": st.status}
         reason = (f"SLI {res.indicator if res.indicator is None else f'{res.indicator:.4%}'} stayed below the "
-                  f"objective {self.slo.objective:.3%} after {last['action']}")
+                  f"objective {slo.objective:.3%} after {last['action']}")
         self._append(st, [NewEvent("verification_failed", actor, role, reason, {**data, "reason": reason}, PLANNING)])
         self._plan(st, actor, role)  # next rung, or escalation when nothing untried remains
         return {**data, "recovered": False, "reason": reason, "status": st.status}
@@ -838,7 +856,7 @@ class IncidentService:
     # ------------------------------------------------------------------ reads (never touch the monitored service)
 
     def incident_ids(self) -> list[str]:
-        return [i for i in self.store.incident_ids() if i != CONTROL and not i.startswith(("SAGA-", "META-"))]
+        return [i for i in self.store.incident_ids() if i != CONTROL and not i.startswith(("SAGA-", "META-", "REL-"))]
 
     def get(self, incident_id: str) -> dict:
         st = self._state(incident_id)

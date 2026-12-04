@@ -27,3 +27,15 @@ learning:
 llm_breaker:
   failure_threshold: 2
   reset_seconds: 60
+release:                    # 14A: rolling release of this application, rollback through the R5 path
+  service: chabagan-api
+  deployer: none            # none | local (API instances as local processes; CHABAGAN_DEPLOYER overrides)
+  state_file: data/release/instances.json
+  instances:                # rollout order
+    - { name: api-1, port: 8001 }
+    - { name: api-2, port: 8002 }
+  bake_seconds: 20          # watch the new version this long before the next instance
+  min_requests: 20          # the gate needs this many requests on the new version
+  max_bakes: 3
+  max_error_ratio: 0.05     # the new version may fail at most this share of its requests
+  verify_hold_seconds: 15   # R6: the indicator must hold this long after a rollback

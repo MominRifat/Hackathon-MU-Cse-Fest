@@ -10,6 +10,12 @@ services:
     objective: 0.999              # 99.9%
     window_days: 30
     budgeting_method: occurrences # occurrences | timeslices (Part II, R8)
+  chabagan-api:                   # the platform itself (14A): a failing release is an ordinary incident
+    edge_path: true
+    measured_at: nginx-lb
+    objective: 0.995              # the platform's own availability SLO (R13)
+    window_days: 30
+    budgeting_method: occurrences
 
 exclusions:                       # order matters: a request is charged to the first rule it matches
   - id: canary-route

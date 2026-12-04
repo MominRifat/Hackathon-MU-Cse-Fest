@@ -330,3 +330,37 @@ def eval_self_heal(book: AlertBook, scenario: str, changes: list, platform_princ
                                 {"saga": saga["saga_id"]})
         out.append({"fired": rev.at.isoformat(), "cleared": cleared.isoformat() if cleared else None})
     return out
+
+
+class RequestLog:
+    """The last requests this instance served and the error lines it logged, each stamped with the
+    instance and the version it runs. This is what a release gate and a self-incident read (14A)."""
+
+    SKIP = ("/metrics", "/meta", "/health", "/ready", "/static", "/favicon")  # not user traffic
+
+    def __init__(self, clock: Clock, instance: str, version: str, service: str = "chabagan-api", keep: int = 5000):
+        self.clock, self.instance, self.version, self.service = clock, instance, version, service
+        self.requests: deque[dict] = deque(maxlen=keep)
+        self.logs: deque[dict] = deque(maxlen=500)
+        self._lock = threading.Lock()
+        self._n = 0
+
+    def record(self, route: str, status: int, ms: float) -> None:
+        if route == "/" or route.startswith(self.SKIP):
+            return
+        at = self.clock.now().isoformat()
+        with self._lock:
+            self._n += 1
+            self.requests.append({"id": f"{self.instance}-{self._n}", "at": at, "route": route, "status": int(status),
+                                  "ms": round(ms, 1), "version": self.version, "instance": self.instance})
+            if status >= 500:
+                self.logs.append({"at": at, "level": "error", "message":
+                                  f"request failed status={status} route={route} "
+                                  f"image={self.service}:{self.version} instance={self.instance}"})
+
+    def since(self, since: Optional[datetime]) -> dict:
+        cut = since.isoformat() if since else ""
+        with self._lock:
+            return {"instance": self.instance, "version": self.version,
+                    "requests": [r for r in self.requests if r["at"] >= cut],
+                    "logs": [l for l in self.logs if l["at"] >= cut]}

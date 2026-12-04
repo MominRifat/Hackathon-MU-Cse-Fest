@@ -28,6 +28,7 @@ class ScenarioBundle:
     evidence: EvidenceSet
     context: ScenarioContext
     reading: str = "part1"
+    service: str = ""  # whose SLO applies; "" = the service the platform was started for
 
 
 @dataclass(frozen=True)

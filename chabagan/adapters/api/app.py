@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, Query, Request
@@ -22,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from chabagan.bootstrap import Platform, build
-from chabagan.core.errors import DomainError, NotFound
+from chabagan.core.errors import DomainError, NotFound, Unavailable
 from chabagan.core.incident import scoped_key
 from chabagan.core.learning import calibration, load_feedback, pir_advanced, pir_incident, record_feedback
 from chabagan.core.selfobs import deadman, eval_page_burn, eval_self_heal
@@ -120,6 +121,11 @@ class PortSwap(BaseModel):
     adapter: str = Field(min_length=1)
 
 
+class ReleaseStart(Actor):
+    version: str = Field(min_length=1)
+    message: str = ""
+
+
 class SagaStart(Actor):
     scenario: str = Field(min_length=1)
 
@@ -177,6 +183,17 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
         route = request.url.path
         t0 = time.perf_counter()
         status = 500
+        fault = p.fault  # a declared, injected defect of the version this instance runs (config/releases.yaml)
+        if fault and route.startswith(str(fault.get("route_prefix") or "/__none__")):
+            p.fault_hits += 1
+            if p.fault_hits % int(fault.get("every", 1)) == 0:
+                status = int(fault.get("status", 500))
+                ms = (time.perf_counter() - t0) * 1000
+                p.requests.record(_route_key(request), status, ms)
+                p.request_log.record(_route_key(request), status, ms)
+                return JSONResponse(status_code=status, headers={"X-Served-By": p.instance}, content={
+                    "error": "INJECTED_DEFECT", "message": f"version {p.version} fails this route (declared demo "
+                    f"defect, config/releases.yaml)", "version": p.version, "instance": p.instance})
         try:
             with p.tracer.span(f"http.{request.method} {route}", {"http.method": request.method,
                                                                  "url.path": route, "instance": p.instance,
@@ -187,7 +204,9 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
                 span.attributes["http.status_code"] = status
         finally:
             if not route.startswith(("/metrics", "/meta/spans")):
-                p.requests.record(_route_key(request), status, (time.perf_counter() - t0) * 1000)
+                ms = (time.perf_counter() - t0) * 1000
+                p.requests.record(_route_key(request), status, ms)
+                p.request_log.record(_route_key(request), status, ms)
         response.headers["X-Served-By"] = p.instance
         return response
 
@@ -198,7 +217,8 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
         """Liveness plus a summary. 503 only when the store itself is unreachable."""
         p = plat()
         ok = p.store.healthy()
-        body = {"platform": "up" if ok else "degraded", "instance": p.instance, "store": "ok" if ok else "unreachable",
+        body = {"platform": "up" if ok else "degraded", "instance": p.instance, "version": p.version,
+                "store": "ok" if ok else "unreachable",
                 "reading": p.reading, "db": p.db_path, "incidents": len(p.service.incident_ids()) if ok else None,
                 "note": "the platform's status and history come from its own store, not from the monitored service"}
         return JSONResponse(status_code=200 if ok else 503, content=body)
@@ -500,6 +520,38 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
                 "llm": p._llm.status() if p._llm else {"breaker": p.llm_breaker.record()},
                 "telemetry": p.telemetry.status(), "exporter": p.exporter.status() if p.exporter else None,
                 "alerts": p.alerts.view()}
+
+    @app.get("/meta/requests")
+    def meta_requests(since: Optional[datetime] = None):
+        """This instance's own recent requests and error lines, stamped with its version (14A gate input)."""
+        return plat().request_log.since(since)
+
+    # ------------------------------------------------------------- 14A: rolling release of this application
+
+    def releases():
+        p = plat()
+        if p.releases is None:
+            raise Unavailable("release management is not configured on this instance",
+                              detail="set release.deployer (or CHABAGAN_DEPLOYER=local) and run "
+                                     "scripts/release_demo.py; see config/platform.yaml")
+        return p.releases
+
+    @app.get("/releases")
+    def release_list():
+        p = plat()
+        return {"configured": p.releases is not None, "version": p.version, "instance": p.instance,
+                "deployment": [dict(i) for i in p.releases.deployer.instances()] if p.releases else [],
+                "releases": p.releases.list() if p.releases else []}
+
+    @app.post("/releases", status_code=201)
+    def release_start(body: ReleaseStart):
+        out = releases().start(body.version, body.actor, body.role, body.message)
+        plat().ensure_worker()
+        return out
+
+    @app.get("/releases/{release_id}")
+    def release_get(release_id: str):
+        return releases().view(release_id)
 
     @app.get("/meta/spans")
     def meta_spans(limit: int = Query(100, ge=1, le=1000), prefix: str = ""):

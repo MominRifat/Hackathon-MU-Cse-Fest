@@ -70,3 +70,10 @@ class Unavailable(DomainError):
     """Fail closed: the state store or audit trail cannot be reached (statement 14C)."""
 
     code, http_status = "UNAVAILABLE", 503
+
+
+class VerificationPending(DomainError):
+    """The hold has not elapsed, or there is not yet enough traffic to judge a recovery. Nothing is
+    wrong with the platform: this is the state of the incident, so it is a 409, not a 5xx."""
+
+    code, http_status = "VERIFICATION_PENDING", 409

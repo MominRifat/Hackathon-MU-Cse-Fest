@@ -134,6 +134,11 @@ class Notifier(Protocol):
     def send(self, notification: Notification) -> Mapping[str, Any]: ...
 
 
+class ObservationPending(Exception):
+    """Raised by Remediation.observe when the indicator cannot be judged yet (hold not elapsed, too
+    little traffic). Distinct from a failure to read telemetry."""
+
+
 @dataclass(frozen=True)
 class ApplyResult:
     applied: bool

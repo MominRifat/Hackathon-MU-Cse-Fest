@@ -1,0 +1,11 @@
+# Versions of this application that a release may roll out (14A). CHABAGAN_VERSION picks the one an
+# instance runs. A version may carry a declared defect, so a bad release can be demonstrated on the
+# real rollout path: the defect is injected and labelled as such; the rollout, the gate, the incident
+# and the rollback are real.
+service: chabagan-api
+versions:
+  v1:   { note: baseline }
+  v1.1: { note: a good release, no behaviour change }
+  v2:
+    note: "demo defect (injected): every second request to /scenarios answers 500"
+    fault: { route_prefix: /scenarios, status: 500, every: 2 }
