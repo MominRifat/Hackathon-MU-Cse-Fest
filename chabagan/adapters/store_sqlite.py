@@ -57,7 +57,7 @@ class SqliteEventStore:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # one connection shared by API worker threads
         self._conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False, timeout=10)
         self._conn.execute("PRAGMA journal_mode=WAL" if self.path != ":memory:" else "PRAGMA journal_mode=MEMORY")
         self._conn.executescript(SCHEMA)
@@ -72,23 +72,27 @@ class SqliteEventStore:
         ]
 
     def load(self, incident_id: str) -> list[HistoryEvent]:
-        rows = self._conn.execute(
+        with self._lock:
+            rows = self._conn.execute(
             "SELECT seq, incident_id, event_type, ts, actor, role, note, data, from_status, to_status "
-            "FROM history WHERE incident_id = ? ORDER BY seq", (incident_id,)).fetchall()
+                "FROM history WHERE incident_id = ? ORDER BY seq", (incident_id,)).fetchall()
         return self._rows_to_events(rows)
 
     def incident_ids(self) -> list[str]:
-        rows = self._conn.execute(
-            "SELECT incident_id, MIN(seq) FROM history GROUP BY incident_id ORDER BY MIN(seq)").fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT incident_id, MIN(seq) FROM history GROUP BY incident_id ORDER BY MIN(seq)").fetchall()
         return [r[0] for r in rows]
 
     def idempotent_outcome(self, key: str) -> Optional[Mapping[str, Any]]:
-        row = self._conn.execute("SELECT outcome FROM idempotency WHERE key = ?", (key,)).fetchone()
+        with self._lock:
+            row = self._conn.execute("SELECT outcome FROM idempotency WHERE key = ?", (key,)).fetchone()
         return json.loads(row[0]) if row else None
 
     def healthy(self) -> bool:
         try:
-            self._conn.execute("SELECT 1").fetchone()
+            with self._lock:
+                self._conn.execute("SELECT 1").fetchone()
             return True
         except sqlite3.Error:
             return False
@@ -158,9 +162,10 @@ class SqliteEventStore:
                 cur.execute("ROLLBACK")
                 raise
         placeholders = ",".join("?" * len(written))
-        rows = self._conn.execute(
-            "SELECT seq, incident_id, event_type, ts, actor, role, note, data, from_status, to_status "
-            f"FROM history WHERE seq IN ({placeholders}) ORDER BY seq", written).fetchall() if written else []
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT seq, incident_id, event_type, ts, actor, role, note, data, from_status, to_status "
+                f"FROM history WHERE seq IN ({placeholders}) ORDER BY seq", written).fetchall() if written else []
         return self._rows_to_events(rows)
 
     def close(self) -> None:

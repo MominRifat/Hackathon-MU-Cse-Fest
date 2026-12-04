@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "chabagan-api",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "uvicorn", "chabagan.adapters.api.app:app", "--port", "8000"],
+      "port": 8000
+    }
+  ]
+}

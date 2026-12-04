@@ -224,7 +224,9 @@ class IncidentService:
         return incident_id
 
     def confirm_attribution(self, incident_id: str, actor: str, role: str, change_event: Optional[str] = None,
-                            workload: Optional[str] = None, kind: Optional[str] = None, note: str = "") -> dict:
+                            workload: Optional[str] = None, kind: Optional[str] = None, note: str = "",
+                            field: Optional[str] = None, claimed: Optional[Mapping[str, Any]] = None,
+                            ruled_out: tuple[str, ...] = ()) -> dict:
         """A reviewer confirms the claimed cause, or supplies one (NEEDS_REVIEW -> ATTRIBUTING -> ATTRIBUTED)."""
         if kind is not None and kind not in (KIND_CONFIG, KIND_WORKLOAD, KIND_UPSTREAM):
             raise InvalidInput(f"kind {kind!r} is not recognised",
@@ -232,12 +234,22 @@ class IncidentService:
         st = self._state(incident_id)
         bundle, an = self._scenario(st.scenario)
         current = self._attribution(st, bundle, an)
-        named = self._change(bundle, change_event, current.change) if change_event else None  # 404 first
+        named = None
+        if change_event:  # 404 first; a commit that set several fields is narrowed by the field named
+            candidates_ = [c for c in bundle.evidence.changes if change_event in (c.change_ref, c.commit_sha)]
+            narrowed = [c for c in candidates_ if field and c.field == field]
+            named = narrowed[0] if narrowed else self._change(bundle, change_event, current.change)
+            for key, value in (claimed or {}).items():  # the caller's claim must match the recorded change
+                recorded = {"object": named.object_ref, "previous_value": named.previous_value,
+                            "current_value": named.current_value, "field": named.field}.get(key)
+                if value is not None and recorded is not None and str(value) != str(recorded):
+                    raise InvalidInput(f"{key} {value!r} does not match change {change_event} ({recorded!r})",
+                                       detail="correct the field or name the change that set this value")
         self._human(actor, role, "confirm an attribution")
         corrected = bool(named is not None and named is not current.change) \
             or bool(workload and workload != current.workload) or bool(kind and kind != current.kind)
         data = {"change_event": named.id if named else (current.change.id if current.change else None),
-                "workload": workload, "kind": kind, "note": note}
+                "workload": workload, "kind": kind, "note": note, "ruled_out": list(ruled_out)}
         etype = "attribution_corrected" if corrected else "attribution_confirmed"
         if st.status == S_ATTRIBUTED:
             if st.attribution_confirmed and not corrected:
