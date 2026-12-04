@@ -1,0 +1,14 @@
+# Scrapes every API instance. The worker has no HTTP port: its heartbeat, the queue and the action
+# outcomes are read from the shared store by whichever instance is scraped.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+rule_files: [/etc/prometheus/platform-rules.yaml]
+scrape_configs:
+  - job_name: chabagan-api
+    honor_labels: true          # keep the platform's own instance label (api-1, api-2)
+    static_configs:
+      # Local processes (scripts/observability_demo.py, scripts/release_demo.py --keep).
+      # For the compose deployment (deploy/docker-compose.yml) put both stacks on one network
+      # and use api-1:8000 and api-2:8000 here.
+      - targets: ["host.docker.internal:8001", "host.docker.internal:8002"]

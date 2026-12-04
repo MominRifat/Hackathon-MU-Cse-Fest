@@ -26,7 +26,9 @@ from chabagan.bootstrap import Platform, build
 from chabagan.core.errors import DomainError, NotFound, Unavailable
 from chabagan.core.incident import scoped_key
 from chabagan.core.learning import calibration, load_feedback, pir_advanced, pir_incident, record_feedback
-from chabagan.core.selfobs import deadman, eval_page_burn, eval_self_heal
+from chabagan.core.metrics import Family, own_exclusion, request_families, service_families, work_families
+from chabagan.core.metrics import render as render_metrics
+from chabagan.core.selfobs import RequestLog, deadman, eval_page_burn, eval_self_heal
 from chabagan.core.slo72 import evaluate_all, openslo, prometheus_rules
 
 STATIC = Path(__file__).parent / "static"
@@ -189,6 +191,7 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
             if p.fault_hits % int(fault.get("every", 1)) == 0:
                 status = int(fault.get("status", 500))
                 ms = (time.perf_counter() - t0) * 1000
+                p.requests.count(_route_key(request), status, ms)
                 p.requests.record(_route_key(request), status, ms)
                 p.request_log.record(_route_key(request), status, ms)
                 return JSONResponse(status_code=status, headers={"X-Served-By": p.instance}, content={
@@ -203,10 +206,12 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
                 status = response.status_code
                 span.attributes["http.status_code"] = status
         finally:
+            ms = (time.perf_counter() - t0) * 1000
+            key = _route_key(request)
+            p.requests.count(key, status, ms, own_exclusion(key, RequestLog.SKIP))
             if not route.startswith(("/metrics", "/meta/spans")):
-                ms = (time.perf_counter() - t0) * 1000
-                p.requests.record(_route_key(request), status, ms)
-                p.request_log.record(_route_key(request), status, ms)
+                p.requests.record(key, status, ms)
+                p.request_log.record(key, status, ms)
         response.headers["X-Served-By"] = p.instance
         return response
 
@@ -572,27 +577,36 @@ def create_app(platform: Optional[Platform] = None) -> FastAPI:
 
     @app.get("/metrics", response_class=PlainTextResponse)
     def metrics():
-        """Prometheus exposition of the platform's own signals (scraped by the Collector's prometheus receiver)."""
+        """Prometheus exposition for the live dashboard (14B): per service, the platform's own traffic, and
+        work. The parts folded from the event store are cached for a few seconds, so a scrape never costs
+        more than one pass over the audit trail however often it is scraped."""
         p = plat()
         now = p.clock.now()
-        st = p.store.outbox_stats(now)
-        lines = [f'chabagan_up{{instance="{p.instance}"}} 1',
-                 f'chabagan_outbox_depth{{instance="{p.instance}"}} {st["depth"]}',
-                 f'chabagan_outbox_oldest_ready_age_seconds{{instance="{p.instance}"}} {st["oldest_ready_age_seconds"]}',
-                 f'chabagan_outbox_dead_total{{instance="{p.instance}"}} {st["dead"]}']
-        for name, (ts, info) in p.store.heartbeats().items():
-            lines.append(f'chabagan_heartbeat_timestamp_seconds{{name="{name}"}} {ts.timestamp():.0f}')
-            lines.append(f'chabagan_worker_processed_total{{name="{name}"}} {info.get("processed", 0)}')
+        ttl = float(p.runtime.get("meta", {}).get("metrics_cache_seconds", 5))
+        cached = getattr(p, "_metrics_cache", None)
+        if cached is None or time.monotonic() - cached[0] >= ttl:
+            views = [p.service.get(i) for i in p.service.incident_ids()]
+            slos = {**p.objectives, p.service.slo.service: p.service.slo.objective,
+                    **{k: v.objective for k, v in p.service.slos.items()}}
+            cached = (time.monotonic(), service_families(views, p.service.slo.ladder, slos),
+                      {v["id"]: v["history"] for v in views}, {v["id"]: v["status"] for v in views})
+            p._metrics_cache = cached
+        _, per_service, histories, statuses = cached
+        families = per_service + request_families(p.requests.cumulative(), p.instance, "chabagan-api")
+        families += work_families(p.instance, p.store.outbox_stats(now), p.store.heartbeats(), now,
+                                  float(p.runtime.get("meta", {}).get("worker_stall_seconds", 30)), histories,
+                                  statuses, p.alerts.view()["alerts"])
         w = p.requests.window(5)
-        lines.append(f'chabagan_api_requests_5m{{instance="{p.instance}"}} {w["requests"]}')
-        lines.append(f'chabagan_api_errors_5m{{instance="{p.instance}"}} {w["errors"]}')
+        extra = Family("chabagan_llm_breaker_open", "gauge", "1 while the model is bypassed (rules fallback)").add(
+            int(p.llm_breaker.state != "closed"), instance=p.instance)
+        info = Family("chabagan_build_info", "gauge", "Version this instance runs").add(
+            1, instance=p.instance, version=p.version)
+        p95 = Family("chabagan_api_latency_p95_ms_5m", "gauge",
+                     "In-process p95 over the last 5 minutes (cross-check for the histogram)")
         if w["p95_ms"] is not None:
-            lines.append(f'chabagan_api_latency_p95_ms_5m{{instance="{p.instance}"}} {w["p95_ms"]}')
-        lines.append(f'chabagan_llm_breaker_open{{instance="{p.instance}"}} {int(p.llm_breaker.state != "closed")}')
-        reverts = sum(1 for a in p.alerts.view()["alerts"] if a["alert"] == "self-heal-reverted-platform-action"
-                      for h in a["history"] if h["event"] == "alert_firing")
-        lines.append(f"chabagan_selfheal_reverts_total {reverts}")
-        return PlainTextResponse("\n".join(lines) + "\n")
+            p95.add(w["p95_ms"], instance=p.instance)
+        return PlainTextResponse(render_metrics(families + [extra, info, p95]),
+                                 media_type="text/plain; version=0.0.4")
 
     # ------------------------------------------------------------- R14: learning
 

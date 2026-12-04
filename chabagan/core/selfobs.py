@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable, Iterator, Mapping, Optional
 
+from chabagan.core.metrics import LATENCY_BUCKETS
 from chabagan.core.notify import notifications_for
 from chabagan.core.ports import AuditStore, Clock, NewEvent
 
@@ -138,6 +139,35 @@ class RequestStats:
         self.buckets: deque[dict] = deque(maxlen=keep_minutes)
         self._lock = threading.Lock()
         self.by_route: dict[str, dict] = {}
+        # cumulative since start, for /metrics (14B): counters never reset while the instance lives
+        self._http: dict[tuple[str, str], int] = {}
+        self._buckets = [0] * len(LATENCY_BUCKETS)
+        self._sum, self._count = 0.0, 0
+        self._sli = {"good": 0, "bad": 0}
+        self._excluded: dict[str, int] = {}
+
+    def count(self, route: str, status: int, ms: float, excluded_by: Optional[str] = None) -> None:
+        """Cumulative counters. A request left out of the indicator is counted under the rule that
+        left it out, so the exclusion is visible and not silent."""
+        with self._lock:
+            k = (route, f"{int(status) // 100}xx")
+            self._http[k] = self._http.get(k, 0) + 1
+            if excluded_by:
+                self._excluded[excluded_by] = self._excluded.get(excluded_by, 0) + 1
+                return
+            self._sli["bad" if status >= 500 else "good"] += 1
+            secs = ms / 1000.0
+            self._sum += secs
+            self._count += 1
+            for i, le in enumerate(LATENCY_BUCKETS):
+                if secs <= le:
+                    self._buckets[i] += 1
+                    break
+
+    def cumulative(self) -> dict:
+        with self._lock:
+            return {"http": dict(self._http), "buckets": list(self._buckets), "sum": round(self._sum, 6),
+                    "count": self._count, "sli": dict(self._sli), "excluded": dict(self._excluded)}
 
     def record(self, route: str, status: int, ms: float) -> None:
         minute = self.clock.now().replace(second=0, microsecond=0)
@@ -346,7 +376,8 @@ class RequestLog:
         self._n = 0
 
     def record(self, route: str, status: int, ms: float) -> None:
-        if route == "/" or route.startswith(self.SKIP):
+        path = route.split(" ")[-1]  # the route key carries the method: "GET /health"
+        if path == "/" or path.startswith(self.SKIP):
             return
         at = self.clock.now().isoformat()
         with self._lock:

@@ -1,27 +1,74 @@
-# The platform's own alerts as Prometheus rules (R13, statement Section 14B), scraped from /metrics.
-# Alert (1) uses the recording rules from GET /slo/export?format=prometheus (objective 99.9% -> budget 0.001).
-# The same three alerts are evaluated inside the platform (GET /meta) so they work without Prometheus.
+# The platform's alerts and recording rules for Prometheus (statement 14B), over its own /metrics.
+# Loaded by deploy/observability. The same three alerts are also evaluated inside the platform (GET /meta),
+# so they work, and leave an audit record, without Prometheus.
+#
+# Each alert states: condition (expr), observation window (the ranges in expr, plus `for`), and recovery
+# (the condition stops holding; Prometheus then resolves the alert). `for` is short because this runs on
+# a laptop with a 5 s scrape; in production alert (1) would keep the usual 2 m.
+#
+# For a monitored service whose raw counters are in Prometheus, GET /slo/export?format=prometheus gives
+# the recording rules for the same ladder.
 groups:
+  - name: chabagan-api-slo         # the platform's own availability, live, from its request counters
+    rules:
+      - record: slo:error_ratio
+        expr: |
+          sum(rate(chabagan_sli_events_total{service="chabagan-api",outcome="bad"}[5m]))
+          / sum(rate(chabagan_sli_events_total{service="chabagan-api"}[5m]))
+        labels: {service: chabagan-api, range: 5m}
+      - record: slo:error_ratio
+        expr: |
+          sum(rate(chabagan_sli_events_total{service="chabagan-api",outcome="bad"}[30m]))
+          / sum(rate(chabagan_sli_events_total{service="chabagan-api"}[30m]))
+        labels: {service: chabagan-api, range: 30m}
+      - record: slo:error_ratio
+        expr: |
+          sum(rate(chabagan_sli_events_total{service="chabagan-api",outcome="bad"}[1h]))
+          / sum(rate(chabagan_sli_events_total{service="chabagan-api"}[1h]))
+        labels: {service: chabagan-api, range: 1h}
+      - record: slo:error_ratio
+        expr: |
+          sum(rate(chabagan_sli_events_total{service="chabagan-api",outcome="bad"}[6h]))
+          / sum(rate(chabagan_sli_events_total{service="chabagan-api"}[6h]))
+        labels: {service: chabagan-api, range: 6h}
+      - record: slo:burn_rate      # error ratio divided by the budget (1 - objective)
+        expr: |
+          slo:error_ratio / on (service) group_left ()
+            (1 - max by (service) (chabagan_sli_objective))
+
   - name: cha-bagan-ops-meta
     rules:
-      - alert: ChabaganIndicatorPageBurn            # (1) condition: page tier on both windows
+      - alert: ChabaganIndicatorPageBurn               # (1) the indicator crosses the page burn threshold
+        # condition: burn >= 14.4 over BOTH the 1 h and the 5 min window (tier 1 of the ladder).
+        # First branch: a monitored service, as the platform evaluated it. Second: the platform itself, live.
+        # recovery: either window falls below 14.4 (for a monitored service: the verified post-fix value).
         expr: |
-          (slo:payments_availability:error_ratio:1h / 0.001 >= 14.4)
-          and (slo:payments_availability:error_ratio:5m / 0.001 >= 14.4)
-        for: 2m                                      # recovery: the 5m burn falls below 14.4
+          (
+            max by (service) (chabagan_sli_burn_rate{tier="1",window="long"}) >= 14.4
+            and max by (service) (chabagan_sli_burn_rate{tier="1",window="short"}) >= 14.4
+          ) or (
+            max by (service) (slo:burn_rate{range="1h"}) >= 14.4
+            and max by (service) (slo:burn_rate{range="5m"}) >= 14.4
+          )
+        for: 15s
         labels: {severity: page}
-        annotations: {summary: "payments availability burning the error budget at page rate (1h and 5m)"}
-      - alert: ChabaganWorkerStalledOrQueueOld       # (2) condition: stale heartbeat or old queue
+        annotations: {summary: "{{ $labels.service }} is burning its error budget at page rate (1h and 5m)"}
+      - alert: ChabaganWorkerStalledOrQueueOld          # (2) the worker stalls or the action queue is too old
+        # condition: no heartbeat for 30 s, or the oldest ready message older than 60 s.
+        # recovery: a fresh heartbeat and the oldest ready message younger than 60 s.
         expr: |
-          (time() - max(chabagan_heartbeat_timestamp_seconds) > 30) or (max(chabagan_outbox_oldest_ready_age_seconds) > 60)
-        for: 30s                                     # recovery: fresh heartbeat and queue age < 60s
+          (time() - max(chabagan_heartbeat_timestamp_seconds{name=~"worker:.*"}) > 30)
+          or (max(chabagan_outbox_oldest_ready_age_seconds) > 60)
+        for: 15s
         labels: {severity: page}
         annotations: {summary: "the outbox worker stalled or actions are waiting too long"}
-      - alert: ChabaganSelfHealRevertedPlatformAction  # (3) condition: a controller undid a platform write
-        expr: increase(chabagan_selfheal_reverts_total[15m]) > 0
+      - alert: ChabaganSelfHealRevertedPlatformAction   # (3) a self-healing controller reverted a platform action
+        # condition: the platform has an open record of a controller undoing a value it had set.
+        # recovery: the value reached the controller's source of truth (Git) and held for one interval.
+        expr: max(chabagan_alert_firing{alert="self-heal-reverted-platform-action"}) > 0
         labels: {severity: page}
         annotations: {summary: "a GitOps controller reverted an action the platform applied"}
-      - alert: ChabaganDeadMansSwitch                 # fires when the platform stops reporting at all
+      - alert: ChabaganDeadMansSwitch                   # fires when the platform stops reporting at all
         expr: absent(chabagan_up) or (time() - max(chabagan_heartbeat_timestamp_seconds) > 120)
         for: 1m
         labels: {severity: page}

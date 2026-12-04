@@ -93,6 +93,7 @@ class Platform:
     request_log: Optional[RequestLog] = None
     fault: Optional[dict] = None   # the declared demo defect of this version, if any
     fault_hits: int = 0
+    objectives: dict = field(default_factory=dict)   # every configured service's SLO objective (14B dashboard)
     git: Optional[LocalGitPullRequests] = None
     notifier: Any = None
     llm_breaker: Optional[CircuitBreaker] = None
@@ -228,6 +229,8 @@ def build(db_path: Optional[str] = None, corrected: Optional[bool] = None, fixtu
     plat = Platform(service, scenarios, store, "corrected" if corrected else "part1", db, clock,
                     os.environ.get("CHABAGAN_REASONER") or adapter, timeout, telemetry, slis, ladder, an,
                     runtime=rt, instance=instance, tracer=tracer, requests=RequestStats(clock),
+                    objectives={str(k): float(v["objective"]) for k, v in (load_raw().get("services") or {}).items()
+                                if isinstance(v, dict) and "objective" in v},
                     alerts=AlertBook(store, clock, stall_seconds=float(rt.get("meta", {}).get("worker_stall_seconds", 30)),
                                      age_seconds=float(rt.get("meta", {}).get("queue_age_seconds", 60))), git=git,
                     notifier=build_notifier(_path(rt.get("notify", {}).get("file") or "data/notifications.jsonl"),

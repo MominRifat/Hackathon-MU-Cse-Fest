@@ -22,6 +22,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -107,6 +109,32 @@ def wait_for(what: str, fn, seconds: float, every: float = 1.0):
     raise TimeoutError(f"timed out after {seconds:g}s waiting for {what}")
 
 
+def stop_worker(work: Path) -> None:
+    """Stop the worker a previous run left behind (--keep), so its database file can be replaced."""
+    pid_file = work / "worker.pid"
+    if pid_file.exists():
+        pid = pid_file.read_text().strip()
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True)
+        else:
+            subprocess.run(["kill", pid], capture_output=True)
+        pid_file.unlink()
+        time.sleep(1)
+
+
+def reset_state(work: Path) -> None:
+    """A run starts from an empty store, so everything keyed by that store's ids goes with it: the Git
+    working copies of the sagas and the notification file. (Git marks its objects read-only on Windows.)"""
+    def writable(fn, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        fn(path)
+
+    for f in work.glob("demo.db*"):
+        f.unlink()
+    shutil.rmtree(work / "gitops", onerror=writable) if (work / "gitops").exists() else None
+    (work / "notifications.jsonl").unlink(missing_ok=True)
+
+
 def versions(api: Client) -> dict:
     return {i["name"]: i["version"] for i in api("GET", "/releases")[1]["deployment"]}
 
@@ -119,8 +147,6 @@ def main() -> int:
 
     WORK.mkdir(parents=True, exist_ok=True)
     db = WORK / "demo.db"
-    for f in WORK.glob("demo.db*"):
-        f.unlink()
     env = {"CHABAGAN_DB": str(db), "CHABAGAN_DEPLOYER": "local", "CHABAGAN_WORKER": "external",
            "CHABAGAN_NOTIFY_FILE": str(WORK / "notifications.jsonl"), "CHABAGAN_GITOPS_DIR": str(WORK / "gitops")}
     os.environ.update(env)
@@ -129,6 +155,9 @@ def main() -> int:
 
     r = load_runtime()["release"]
     deployer = LocalProcessDeployer(ROOT / r["state_file"], r["instances"])
+    deployer.stop_all()
+    stop_worker(WORK)
+    reset_state(WORK)
     bases = [deployer.url(i["name"]) for i in r["instances"]]
     api, load, worker = Client(bases), Load(bases, a.rps), None
     result: dict = {"started": datetime.now(timezone.utc).isoformat(), "settings": r, "steps": []}
@@ -146,6 +175,7 @@ def main() -> int:
         worker = subprocess.Popen([sys.executable, "-m", "chabagan.worker", "--name", "worker-1"], cwd=str(ROOT),
                                   env={**os.environ}, stdout=open(WORK / "worker.log", "ab"),
                                   stderr=subprocess.STDOUT)
+        (WORK / "worker.pid").write_text(str(worker.pid))
         load.start()
         time.sleep(5)
         step("baseline", deployment=versions(api))

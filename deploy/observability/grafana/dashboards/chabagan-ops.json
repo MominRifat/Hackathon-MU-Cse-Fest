@@ -1,0 +1,1406 @@
+{
+ "uid": "chabagan-ops",
+ "title": "CHA-BAGAN OPS AI - live (14B)",
+ "tags": [
+  "chabagan",
+  "slo"
+ ],
+ "timezone": "browser",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "5s",
+ "editable": false,
+ "time": {
+  "from": "now-15m",
+  "to": "now"
+ },
+ "timepicker": {
+  "refresh_intervals": [
+   "5s",
+   "10s",
+   "30s",
+   "1m"
+  ]
+ },
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "row",
+   "title": "Per service: indicator, burn and budget",
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 0
+   },
+   "panels": []
+  },
+  {
+   "id": 2,
+   "title": "Request rate",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "User-visible requests per second. A monitored service shows the window of its latest incident; the platform's own service is live.",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service) (chabagan_sli_request_rate)",
+     "legendFormat": "{{service}} (window the platform evaluated)"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum by (service) (rate(chabagan_sli_events_total[1m]))",
+     "legendFormat": "{{service}} (live, 1m)"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 3,
+   "title": "User-visible error rate",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "Failed share of user-visible requests after the exclusion rules.",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "percentunit",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service) (chabagan_sli_user_visible_error_ratio)",
+     "legendFormat": "{{service}} (as evaluated; verified after a fix)"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum by (service) (rate(chabagan_sli_events_total{outcome=\"bad\"}[5m])) / sum by (service) (rate(chabagan_sli_events_total[5m]))",
+     "legendFormat": "{{service}} (live, 5m)"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 4,
+   "title": "Burn rate, page windows (1 h and 5 min)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "Both windows must be at or above 14.4 for the page alert. 1 = burning exactly the budget.",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "min": 0
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "page threshold 14.4"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       },
+       {
+        "id": "custom.lineStyle",
+        "value": {
+         "fill": "dash",
+         "dash": [
+          8,
+          6
+         ]
+        }
+       },
+       {
+        "id": "custom.lineWidth",
+        "value": 2
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service, range) (chabagan_sli_burn_rate{tier=\"1\"})",
+     "legendFormat": "{{service}} {{range}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service, range) (slo:burn_rate{range=~\"1h|5m\"})",
+     "legendFormat": "{{service}} {{range}} (live)"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max(chabagan_sli_burn_threshold{tier=\"1\"})",
+     "legendFormat": "page threshold 14.4"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 5,
+   "title": "Burn rate by ladder tier and window",
+   "type": "bargauge",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "The four tiers of the ladder, long and short window each. Thresholds: 14.4, 6, 3, 1.",
+   "gridPos": {
+    "h": 9,
+    "w": 8,
+    "x": 0,
+    "y": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "min": 0,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 1
+       },
+       {
+        "color": "orange",
+        "value": 6
+       },
+       {
+        "color": "red",
+        "value": 14.4
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service, tier, range) (chabagan_sli_burn_rate)",
+     "legendFormat": "{{service}} tier {{tier}} {{range}}",
+     "instant": true,
+     "range": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service, range) (slo:burn_rate)",
+     "legendFormat": "{{service}} live {{range}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left"
+   }
+  },
+  {
+   "id": 6,
+   "title": "Error budget remaining",
+   "type": "bargauge",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "Share of the SLO window's error budget not yet consumed.",
+   "gridPos": {
+    "h": 9,
+    "w": 8,
+    "x": 8,
+    "y": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.25
+       },
+       {
+        "color": "yellow",
+        "value": 0.5
+       },
+       {
+        "color": "green",
+        "value": 0.75
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service) (chabagan_sli_error_budget_remaining_ratio)",
+     "legendFormat": "{{service}} (30 d, as evaluated)",
+     "instant": true,
+     "range": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "clamp_min(1 - (sum by (service) (increase(chabagan_sli_events_total{outcome=\"bad\"}[30d])) / sum by (service) (increase(chabagan_sli_events_total[30d]))) / on (service) (1 - max by (service) (chabagan_sli_objective)), 0)",
+     "legendFormat": "{{service}} (live, since metrics began)",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "top"
+   }
+  },
+  {
+   "id": 7,
+   "title": "Observations excluded, by rule",
+   "type": "bargauge",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "How many observations each exclusion rule removed from the indicator. Nothing is dropped silently.",
+   "gridPos": {
+    "h": 9,
+    "w": 8,
+    "x": 16,
+    "y": 9
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service, rule) (chabagan_sli_excluded_observations)",
+     "legendFormat": "{{service}}: {{rule}}",
+     "instant": true,
+     "range": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum by (service, rule) (chabagan_sli_excluded_total)",
+     "legendFormat": "{{service}}: {{rule}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left"
+   }
+  },
+  {
+   "id": 8,
+   "title": "Where each service's numbers come from",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "A monitored service's numbers are the platform's own evaluation of its latest incident.",
+   "gridPos": {
+    "h": 4,
+    "w": 24,
+    "x": 0,
+    "y": 18
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (service, incident, scenario, status, state) (chabagan_sli_source_info)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false,
+     "format": "table"
+    }
+   ],
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "Value": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "row",
+   "title": "Platform: worker, queue, actions, alerts",
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 22
+   },
+   "panels": []
+  },
+  {
+   "id": 10,
+   "title": "Worker alive",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 0,
+    "y": 23
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "STALLED"
+        },
+        "1": {
+         "text": "alive"
+        }
+       }
+      }
+     ],
+     "noValue": "no heartbeat yet"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max(chabagan_worker_alive{name=~\"worker:.*\"})",
+     "legendFormat": "worker",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 11,
+   "title": "Heartbeat age",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 4,
+    "y": 23
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "unit": "s",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 15
+       },
+       {
+        "color": "red",
+        "value": 30
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "time() - max(chabagan_heartbeat_timestamp_seconds{name=~\"worker:.*\"})",
+     "legendFormat": "age",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 12,
+   "title": "Queue depth",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 8,
+    "y": 23
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 5
+       },
+       {
+        "color": "red",
+        "value": 20
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max(chabagan_outbox_depth)",
+     "legendFormat": "waiting",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 13,
+   "title": "Oldest ready message",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 12,
+    "y": 23
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "unit": "s",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 30
+       },
+       {
+        "color": "red",
+        "value": 60
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max(chabagan_outbox_oldest_ready_age_seconds)",
+     "legendFormat": "age",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 14,
+   "title": "Actions succeeded",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 16,
+    "y": 23
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum(max by (action) (chabagan_actions_total{outcome=\"executed\"}))",
+     "legendFormat": "executed",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 15,
+   "title": "Actions failed",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 20,
+    "y": 23
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum(max by (action) (chabagan_actions_total{outcome=\"failed\"}))",
+     "legendFormat": "failed",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "auto"
+   }
+  },
+  {
+   "id": 16,
+   "title": "Queue depth and age",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 27
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max(chabagan_outbox_depth)",
+     "legendFormat": "depth (messages)"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max(chabagan_outbox_oldest_ready_age_seconds)",
+     "legendFormat": "oldest ready (s)"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "time() - max(chabagan_heartbeat_timestamp_seconds{name=~\"worker:.*\"})",
+     "legendFormat": "heartbeat age (s)"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 17,
+   "title": "Actions by outcome",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "Counted from the audit trail: executed, failed, refused by a guard, replayed (same idempotency key).",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 27
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (action, outcome) (chabagan_actions_total{action!=\"none\"})",
+     "legendFormat": "{{action}}: {{outcome}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 18,
+   "title": "Alerts firing (Prometheus rules)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "The three 14B alerts. A line appears while an alert fires and ends when it clears.",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 27
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineInterpolation": "stepAfter",
+      "fillOpacity": 30,
+      "lineWidth": 2
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "min": 0,
+     "max": 2
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "count by (alertname) (ALERTS{alertstate=\"firing\"})",
+     "legendFormat": "{{alertname}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (alert) (chabagan_alert_firing) > 0",
+     "legendFormat": "in-platform: {{alert}}"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 19,
+   "type": "row",
+   "title": "Platform: its own requests and latency",
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 35
+   },
+   "panels": []
+  },
+  {
+   "id": 20,
+   "title": "Request rate by instance",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 36
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "reqps",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum by (instance) (rate(chabagan_http_requests_total[1m]))",
+     "legendFormat": "{{instance}}"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "sum(rate(chabagan_http_requests_total{class=\"5xx\"}[1m]))",
+     "legendFormat": "5xx (all instances)"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 21,
+   "title": "Latency of user requests (server side)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "From the request-duration histogram, all instances, 1-minute rate. Probes and meta routes are excluded. Bucket bounds limit the resolution: see deploy/observability/README.md for the client-side measurement.",
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 36
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     },
+     "unit": "s",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "histogram_quantile(0.50, sum by (le) (rate(chabagan_http_request_duration_seconds_bucket[1m])))",
+     "legendFormat": "p50"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(chabagan_http_request_duration_seconds_bucket[1m])))",
+     "legendFormat": "p95"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(chabagan_http_request_duration_seconds_bucket[1m])))",
+     "legendFormat": "p99"
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 22,
+   "title": "Instances and versions",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 8,
+    "w": 4,
+    "x": 16,
+    "y": 36
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "palette-classic"
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (instance, version) (chabagan_build_info)",
+     "legendFormat": "",
+     "instant": true,
+     "range": false,
+     "format": "table"
+    }
+   ],
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "Value": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "title": "Incidents by status",
+   "type": "bargauge",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chabagan-prom"
+   },
+   "description": "",
+   "gridPos": {
+    "h": 8,
+    "w": 4,
+    "x": 20,
+    "y": 36
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {},
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chabagan-prom"
+     },
+     "expr": "max by (status) (chabagan_incidents)",
+     "legendFormat": "{{status}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left"
+   }
+  }
+ ]
+}
