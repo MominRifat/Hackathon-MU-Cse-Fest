@@ -1,0 +1,38 @@
+# CHA-BAGAN OPS AI agent configuration template (Part II, Section 20: R15, R16).
+# Guardrails must be enforced by your code, not by this file or by a prompt.
+
+reasoning:
+  adapter: rules            # rules | llm | fault   (fault replays fixtures/agentic/llm-faults.json)
+  llm:
+    provider: ollama        # any free option: a local model, or a provider's free tier
+    model: CHANGE_ME
+    endpoint: http://localhost:11434
+    timeout_seconds: 30
+
+autonomy:                   # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
+  default: L1
+  per_action:
+    retry_with_backoff: L3
+    refresh: L3
+    circuit_break_single_route: L3
+    open_revert_pr: L1
+    roll_back: L2
+    quarantine: L2
+  kill_switch: false        # true drops every incident to L0
+
+tools:                      # allowlist; anything else is refused
+  read: [query_metrics, query_logs, get_trace, list_changes, get_revision]
+  propose: [propose_attribution, propose_plan, ask_operator]
+  write: [open_revert_pr, apply_simulated_action]   # each needs dry_run and an idempotency key
+
+budgets:                    # per incident unless stated
+  max_agent_steps: 12
+  max_tool_calls: 30
+  max_tokens: 60000
+  max_wall_clock_seconds: 300
+  max_identical_plans: 2
+  max_actions_per_hour: 3   # whole platform
+
+approvals:
+  timeout_minutes: 10
+  on_timeout: escalate      # never auto-approve

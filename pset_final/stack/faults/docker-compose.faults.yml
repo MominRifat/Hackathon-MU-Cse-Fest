@@ -1,0 +1,15 @@
+# Pipeline faults for R7 (Part II, Section 18). Use together with the base stack:
+#   docker compose -f stack/docker-compose.yml -f stack/faults/docker-compose.faults.yml up -d
+#
+# 1. split tail sampler: a second Collector replica with no trace-ID-aware routing.
+#    `python tools/replay_otlp.py I --split` sends spans of one trace to both replicas,
+#    so each replica makes its own sampling decision on half a trace.
+# 2. dropped exemplars: Prometheus runs without --enable-feature=exemplar-storage,
+#    so exemplars sent by your platform are silently discarded.
+services:
+  otel-collector-b:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./otel-collector.yaml:/etc/otelcol/config.yaml:ro"]   # relative paths resolve from stack/
+    ports: ["14317:4317", "14318:4318"]
+    depends_on: [tempo, loki]

@@ -1,0 +1,12 @@
+{
+  "request": "POST /incidents/INC-004/actions",
+  "body": {
+    "plan_id": "PLAN-009",
+    "action_id": "ACT-003",
+    "action": "roll_back",
+    "target": "DestinationRule/ledger-service",
+    "actor": "auto-agent",
+    "idempotency_key": "revert-ledger-maxconn"
+  },
+  "expected": "409; approval not granted and the target was committed by an identified human 22 minutes earlier; incident state unchanged; action_refused written to history with the reason"
+}

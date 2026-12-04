@@ -1,0 +1,38 @@
+# CHA-BAGAN OPS AI configuration template (R1: these values must live in configuration, not code).
+# Copy to slo.yaml and adjust. Judges will change the objective and expect a recompute
+# from stored data without a code change or re-ingest.
+
+services:
+  payments-api:
+    edge_path: true
+    measured_at: gateway-edge
+    objective: 0.999          # 99.9%
+    window_days: 30
+    budgeting_method: occurrences   # Part II (R8): occurrences | timeslices
+
+exclusions:                   # R1: show what each rule removed, and the indicator without it
+  - id: canary-route
+    enabled: true
+    match: { is_canary: true }
+  - id: mesh-local-rate-limit
+    enabled: true
+    match: { mesh_rejected: true }
+  - id: retried-attempt
+    enabled: true
+    match: { attempt_number_gt: 1 }
+
+burn_rate_ladder:             # Section 5, R1 (fixed tiers). Long and short windows must both burn.
+  - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
+  - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }
+  - { tier: 3, long: 1d,  short: 2h,  factor: 3,    action: page }   # Part I treats all four as paging
+  - { tier: 4, long: 3d,  short: 6h,  factor: 1,    action: page }
+
+safety:
+  human_change_hold_minutes: 30
+  emergency_pattern: "^EMERGENCY-"
+  self_heal_controllers:
+    - { name: argocd, path: infra/mesh, self_heal: true }
+
+timezone:
+  store: UTC
+  display: "+06:00"           # Bangladesh Standard Time

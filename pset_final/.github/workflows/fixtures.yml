@@ -1,0 +1,17 @@
+name: fixtures
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Fixtures match the statement
+        run: python tools/check_fixtures.py
+      - name: Test cases match the fixtures
+        run: python tests/check_cases.py
+      - name: Committed fixtures are reproducible from the generator
+        run: |
+          python tools/make_fixtures.py --out /tmp/regen
+          diff -r fixtures /tmp/regen

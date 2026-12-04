@@ -1,0 +1,17 @@
+{
+  "request": "POST /incidents/INC-004/attribution",
+  "body": {
+    "object_kind": "DestinationRule",
+    "object_name": "ledger-service",
+    "field": "trafficPolicy.connectionPool.tcp.maxConnections",
+    "previous_value": "200",
+    "current_value": "20",
+    "change_event": "a41f9c2",
+    "actor": "sre-demo",
+    "ruled_out": [
+      "ledger-service pod failure: all 8 replicas Ready, no restarts in window",
+      "client-side timeout: p99 latency 380ms, no deadline breach in traces"
+    ]
+  },
+  "expected": "200; cause_attributed written to history"
+}

@@ -1,0 +1,5 @@
+{
+  "error": "<CODE>",
+  "message": "<human readable>",
+  "detail": "<what the caller can act on>"
+}
