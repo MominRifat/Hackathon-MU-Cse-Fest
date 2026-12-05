@@ -56,7 +56,7 @@ Frozen commit to give the judges: run `git log -1 --format=%H` on the workstatio
 | The eight baseline scenarios can be reproduced | `python scripts/scenarios_demo.py`; also from **New incident** |
 | Incidents, budgets and history survive refresh and restart | SQLite store under `data/`; covered by tests |
 | The repository is accessible and the frozen commit is identifiable | Public; give the hash at freeze |
-| Every member can explain their contribution | **for the team** |
+| Every member can explain their contribution | Momin Rifat and Kamrul Hasan Siam: code, model integration and logic implementation. Montasim Kabir Mahin: main architecture design, logic, and finding the test cases. |
 
 Model: `llama3.2:3b`, local, under Ollama; the limitation observed with it is in `README.md` (Limits) and in the
-demo script. Still for the team to write: who did what (marked in the demo script).
+demo script.

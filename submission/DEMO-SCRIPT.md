@@ -1,7 +1,6 @@
 # Demo script: 3 minutes, then 2 minutes of questions
 
-Every number below was produced by the platform on the organisers' fixtures. The line marked **[fill in]** is
-for the team to complete; nothing else needs editing.
+Every number below was produced by the platform on the organisers' fixtures.
 
 ## Before you walk up (5 minutes)
 
@@ -66,4 +65,4 @@ If something breaks on stage: open an incident that is already RESOLVED in the i
 | Scenario J says "nothing is failing"? | In this fixture the pool cut from three hours ago has not started rejecting requests (no overflow counters, no 503 UO). The platform names it as a latent risk by mechanism and rules out the recent commit explicitly. |
 | How are roles handled? | Demo mode: the caller states actor and role, as the statement allows. With `CHABAGAN_OPERATOR_TOKENS` set, every request needs a bearer token and the role comes from the token. |
 | What is not done? | See "Limits" in `README.md` and section 7 of `docs/EVIDENCE.md`: no real mesh, no Alertmanager routing, latency measured on read routes only. |
-| Who did what? | **[fill in: one line per member]** |
+| Who did what? | Momin Rifat and Kamrul Hasan Siam: code, model integration and logic implementation. Montasim Kabir Mahin: main architecture design, logic, and finding the test cases. |
