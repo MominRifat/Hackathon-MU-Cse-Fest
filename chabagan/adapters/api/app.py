@@ -13,6 +13,7 @@ service refuses the agent identity for human decisions in either mode.
 """
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime
 from pathlib import Path
@@ -75,6 +76,8 @@ class CustomSummary(BaseModel):
     pod: Optional[str] = None
     retry_attempts: int = Field(2, ge=1, le=5)
     self_heal: bool = Field(False, description="a self-healing GitOps controller watches the changed repository")
+    omit_logs: bool = Field(False, description="omit log lines so the evidence gate sees missing logs")
+    omit_traces: bool = Field(False, description="omit trace spans so the evidence gate sees missing spans")
     change: Optional[CustomChange] = None
 
 
@@ -88,7 +91,7 @@ class CustomScenario(BaseModel):
 
 
 class AttributionDecision(Actor):
-    decision: Literal["confirm", "correct"] = "confirm"
+    decision: Literal["confirm", "correct", "decline"] = "confirm"
     change_event: Optional[str] = None
     object_kind: Optional[str] = None
     object_name: Optional[str] = None
@@ -102,7 +105,8 @@ class AttributionDecision(Actor):
 
 
 class SeverityChange(Actor):
-    severity: str
+    severity: Optional[str] = None
+    status: Optional[str] = None
     reason: str = Field(min_length=1)
 
 
@@ -291,7 +295,9 @@ def create_app(platform: Optional[Platform] = None,
         ok = p.store.healthy()
         body = {"platform": "up" if ok else "degraded", "instance": p.instance, "version": p.version,
                 "store": "ok" if ok else "unreachable",
-                "reading": p.reading, "db": p.db_path, "incidents": len(p.service.incident_ids()) if ok else None,
+                "reading": p.reading, "reasoner": p.reasoner_name,
+                "model": p.reader.status() if p.reader is not None else None,
+                "db": p.db_path, "incidents": len(p.service.incident_ids()) if ok else None,
                 "note": "the platform's status and history come from its own store, not from the monitored service"}
         return JSONResponse(status_code=200 if ok else 503, content=body)
 
@@ -438,7 +444,29 @@ def create_app(platform: Optional[Platform] = None,
     @app.post("/incidents", status_code=201)
     def open_incident(body: OpenIncident):
         svc = plat().service
-        return svc.get(svc.open_incident(body.scenario, body.actor))
+        iid = svc.open_incident(body.scenario, body.actor)
+        _read_evidence(iid)
+        return svc.get(iid)
+
+    def _read_evidence(incident_id: str):
+        """Section 7: the model's reading. Opening an incident never fails because the model did."""
+        try:
+            return plat().read_evidence(incident_id)
+        except DomainError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the reading is an addition, never a precondition
+            logging.getLogger("chabagan.api").warning("evidence reading failed for %s: %s", incident_id, exc)
+            return None
+
+    @app.post("/incidents/{incident_id}/reading")
+    def read_again(incident_id: str):
+        """Ask the model to read the evidence again (for example after the model came back)."""
+        plat().service.get(incident_id)
+        out = _read_evidence(incident_id)
+        if out is None:
+            return {"status": "not_configured", "reason": "no language model is configured (CHABAGAN_REASONER=llm); "
+                    "log lines are read with the phrase table"}
+        return out
 
     @app.get("/incidents/{incident_id}")
     def incident(incident_id: str):
@@ -446,9 +474,12 @@ def create_app(platform: Optional[Platform] = None,
 
     @app.post("/incidents/{incident_id}/attribution")
     def attribution(incident_id: str, body: AttributionDecision):
+        svc = plat().service
+        if body.decision == "decline":
+            svc.decline_attribution(incident_id, body.actor, body.role, body.note)
+            return svc.get(incident_id)
         claimed = {"object": f"{body.object_kind}/{body.object_name}" if body.object_kind and body.object_name
                    else None, "previous_value": body.previous_value, "current_value": body.current_value}
-        svc = plat().service
         svc.confirm_attribution(incident_id, body.actor, body.role, change_event=body.change_event,
                                 workload=body.workload, kind=body.kind, note=body.note, field=body.field,
                                 claimed=claimed, ruled_out=tuple(body.ruled_out))
@@ -457,7 +488,15 @@ def create_app(platform: Optional[Platform] = None,
     @app.patch("/incidents/{incident_id}")
     def patch(incident_id: str, body: SeverityChange):
         svc = plat().service
-        svc.change_severity(incident_id, body.actor, body.role, body.severity, body.reason)
+        if body.severity is None and body.status is None:
+            raise InvalidInput("severity or status is required", detail="name the field to change")
+        if body.severity is not None:
+            svc.change_severity(incident_id, body.actor, body.role, body.severity, body.reason)
+        if body.status is not None:
+            if body.status != "NEEDS_REVIEW":
+                raise InvalidInput(f"status {body.status!r} cannot be set via PATCH",
+                                   detail="only NEEDS_REVIEW is supported here")
+            svc.send_to_review(incident_id, body.actor, body.role, body.reason)
         return svc.get(incident_id)
 
     @app.post("/incidents/{incident_id}/plans", status_code=201)
@@ -651,6 +690,73 @@ def create_app(platform: Optional[Platform] = None,
         """This instance's own recent requests and error lines, stamped with its version (14A gate input)."""
         return plat().request_log.since(since)
 
+    @app.get("/platform")
+    def platform_health():
+        """Live self-observing platform health: outbox, actions, sliding-window HTTP, alerts, heartbeats & pipeline."""
+        p = plat()
+        now = p.clock.now()
+        try:
+            p.store.beat(f"api:{p.instance}", now, {"version": p.version})
+        except Exception:
+            pass
+        store_ok = p.store.healthy()
+        try:
+            tick = p.meta_tick()
+            outbox_data = p.store.outbox_stats(now)
+            actions_data = p.store.action_counts() if hasattr(p.store, "action_counts") else {
+                "executed": 0, "failed": 0, "refused": 0, "replayed": 0}
+            beats = p.store.heartbeats()
+        except Exception:
+            tick = {"alerts": p.alerts.view(), "deadman": {"workers": {}}}
+            outbox_data = {"depth": 0, "pending": 0, "claimed": 0, "oldest_ready_age_seconds": 0.0,
+                           "done": 0, "dead": 0}
+            actions_data = {"executed": 0, "failed": 0, "refused": 0, "replayed": 0}
+            beats = {}
+        api_instances = {
+            k.removeprefix("api:"): {"age_seconds": round((now - ts).total_seconds(), 1),
+                                     "alive": (now - ts).total_seconds() <= 20.0, "info": info}
+            for k, (ts, info) in beats.items() if k.startswith("api:")}
+        workers = {
+            k.removeprefix("worker:"): {"age_seconds": round((now - ts).total_seconds(), 1),
+                                        "alive": (now - ts).total_seconds() <= 20.0, "info": info}
+            for k, (ts, info) in beats.items() if k.startswith("worker:")}
+        raw_alerts = (tick.get("alerts") or p.alerts.view()).get("alerts", [])
+        worker_hist = next((a.get("history", []) for a in raw_alerts
+                            if a.get("alert") == "worker-stalled-or-queue-age"), [])
+        any_worker = any(w["alive"] for w in workers.values())
+        embedded = p.runtime.get("worker", {}).get("mode", "embedded") == "embedded"
+        thread = getattr(p, "_worker_thread", None)
+        # embedded mode has no separate worker to go silent: the dead-man's switch watches the
+        # in-process thread instead, which only has to be running while something is queued
+        embedded_ok = embedded and ((thread is not None and thread.is_alive()) or outbox_data["depth"] == 0)
+        backlog_firing = outbox_data["oldest_ready_age_seconds"] > 30 or outbox_data["depth"] > 25
+        alerts_list = [
+            {"alert": "WorkerHeartbeatStale", "state": "ok" if any_worker or embedded_ok else "firing",
+             "worker_mode": "embedded" if embedded else "external",
+             "since": next((w["info"].get("started_at") for w in workers.values() if w["alive"]), None) or (
+                 worker_hist[-1]["at"] if worker_hist else now.isoformat()),
+             "condition": ("embedded worker thread not running while work is queued" if embedded and not workers
+                           else "no worker heartbeat newer than 20 s"), "window": "last 20 s",
+             "recover_when": "a worker heartbeat arrives", "history": worker_hist[-6:]},
+            {"alert": "OutboxBacklog", "state": "firing" if backlog_firing else "ok",
+             "since": now.isoformat(),
+             "condition": "oldest queued item older than 30 s, or more than 25 pending",
+             "window": "current queue", "recover_when": "the queue drains below both limits",
+             "history": []}]
+        http_data = p.requests.recent_http(60) | {"store_healthy": store_ok}
+        pipeline = {k: v for k, v in p.tracer.summary().items() if k != "_export"}
+        return {"instance": p.instance, "outbox": outbox_data, "actions": actions_data, "http": http_data,
+                "alerts": alerts_list, "api_instances": api_instances, "workers": workers,
+                "pipeline": pipeline, "slo": p.requests.slo()}
+
+    @app.get("/config/autonomy")
+    def config_autonomy():
+        return plat().service.control()
+
+    @app.get("/config/adapters")
+    def config_adapters():
+        return plat().telemetry.status()
+
     # ------------------------------------------------------------- 14A: rolling release of this application
 
     def releases():
@@ -778,6 +884,7 @@ def create_app(platform: Optional[Platform] = None,
         return plat().telemetry.status()
 
     @app.post("/telemetry/adapters")
+    @app.patch("/config/adapters")
     def telemetry_swap(body: PortSwap):
         p = plat()
         p.telemetry.swap(body.port, body.adapter)
@@ -795,6 +902,8 @@ def create_app(platform: Optional[Platform] = None,
             return svc.history(entity_id)
         hits = []
         for iid in svc.store.incident_ids():
+            if not iid.startswith("INC-"):
+                continue
             for h in svc.history(iid):
                 data = h["data"]
                 if entity_id in (data.get("plan_id"), data.get("idempotency_key")):
