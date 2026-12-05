@@ -47,7 +47,8 @@ def test_full_workflow_over_http(tmp_path):
         "actor": "auto-agent", "idempotency_key": key}), 409, "RECENT_HUMAN_CHANGE")
     assert body["state"] == "AWAITING_APPROVAL" and "farhana" in body["detail"]
 
-    assert c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": key}).status_code == 200
+    approve = {**IC, "idempotency_key": key, "decision": "approve"}
+    assert c.post(f"/incidents/{iid}/approvals", json=approve).status_code == 200
     first = c.post(f"/incidents/{iid}/actions", json={**IC, "idempotency_key": key})
     again = c.post(f"/incidents/{iid}/actions", json={**IC, "idempotency_key": key})
     assert first.status_code == again.status_code == 200 and again.json()["replayed"] is True
@@ -186,7 +187,7 @@ def test_phase1_expired_approval_and_worker_tick(tmp_path):
     key = plan["steps"][0]["idempotency_key"]
     # Advance clock past approval timeout (15 minutes default)
     platform.clock.advance(minutes=60)
-    assert_error(c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": key}), 409, "INVALID_TRANSITION")
+    assert_error(c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": key}), 409, "APPROVAL_EXPIRED")
     assert c.get(f"/incidents/{iid}").json()["status"] == "ESCALATED"
 
     # Worker meta_tick also expires pending approvals

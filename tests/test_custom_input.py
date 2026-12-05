@@ -67,7 +67,8 @@ def test_a_recent_human_change_is_held_and_then_recovers(tmp_path):
     assert step["action"] == "roll_back" and step["to_value"] == "200" and step["verdict"] == "needs_approval"
     assert "human-recency" in held(step)
     key = step["idempotency_key"]
-    assert c.post(f"/incidents/{iid}/approvals", json={**SRE, "idempotency_key": key}).status_code == 200
+    approve = {**SRE, "idempotency_key": key, "decision": "approve"}
+    assert c.post(f"/incidents/{iid}/approvals", json=approve).status_code == 200
     assert c.post(f"/incidents/{iid}/actions", json={**SRE, "idempotency_key": key}).status_code == 200
     assert c.post(f"/incidents/{iid}/verification", json={}).json()["recovered"] is True
     assert c.post(f"/incidents/{iid}/closure", json=SRE).status_code == 200
@@ -173,3 +174,14 @@ def test_custom_omit_signals_declines_attribution(tmp_path):
     assert inc2["status"] == "NEEDS_REVIEW"
     assert inc2["attribution"]["status"] == "declined"
     assert inc2["attribution"]["evidence"]["logs"] == []
+
+
+def test_every_request_excluded_opens_without_a_burn_rate(tmp_path):
+    """All traffic on an excluded subset: zero user-visible requests, so the burn rate is undefined, not a crash."""
+    c, _ = client(tmp_path)
+    for failure in ("canary", "rate_limited"):
+        _, inc = open_from(c, total_requests=3000, failed_requests=3000, failure=failure)
+        ind = inc["indicator"]
+        assert ind["requests_path"]["raw"] == [3000, 3000] and ind["requests_path"]["user_visible"] == [0, 0]
+        assert not ind["burn"]["pages"] and inc["severity"] == "SEV-2"
+        assert c.get(f"/incidents/{inc['id']}/pir").status_code == 200

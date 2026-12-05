@@ -10,11 +10,13 @@ x-platform: &platform
 services:
   api-1:
     <<: *platform
-    environment: {CHABAGAN_INSTANCE: api-1, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}"}
+    # Demo mode unless CHABAGAN_OPERATOR_TOKENS is set: then every request needs a bearer token.
+    environment: {CHABAGAN_INSTANCE: api-1, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}", CHABAGAN_OPERATOR_TOKENS: "${CHABAGAN_OPERATOR_TOKENS:-}"}
     healthcheck: {test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"], interval: 5s, timeout: 3s, retries: 2}
   api-2:
     <<: *platform
-    environment: {CHABAGAN_INSTANCE: api-2, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}"}
+    # Demo mode unless CHABAGAN_OPERATOR_TOKENS is set: then every request needs a bearer token.
+    environment: {CHABAGAN_INSTANCE: api-2, CHABAGAN_OTLP_ENDPOINT: "${CHABAGAN_OTLP_ENDPOINT:-}", CHABAGAN_OPERATOR_TOKENS: "${CHABAGAN_OPERATOR_TOKENS:-}"}
     healthcheck: {test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"], interval: 5s, timeout: 3s, retries: 2}
   worker:
     <<: *platform
