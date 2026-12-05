@@ -178,11 +178,18 @@ def build_document(summary: Mapping[str, Any], end: datetime, service: str, edge
     spans: list[dict] = []
     at_log = iso(end - timedelta(seconds=min(60, seconds // 2)))
 
+    omit_logs = bool(summary.get("omit_logs", False))
+    omit_traces = bool(summary.get("omit_traces", False))
+
     def log(svc: str, level: str, body: dict, trace: Optional[str] = "tr-u01") -> None:
+        if omit_logs:
+            return
         logs.append({"id": f"LOG-U{len(logs) + 1}", "timestamp": at_log, "service": svc, "level": level,
-                     "message": json.dumps(body, separators=(",", ":")), "trace_id": trace})
+                     "message": json.dumps(body, separators=(",", ":")), "trace_id": None if omit_traces else trace})
 
     def spn(span_id: str, parent: Optional[str], svc: str, span_kind: str, attrs: dict) -> None:
+        if omit_traces:
+            return
         spans.append({"id": f"SPN-U{len(spans) + 1}", "trace_id": "tr-u01", "span_id": span_id,
                       "parent_span_id": parent, "service": svc, "span_kind": span_kind, "status_code": "ERROR",
                       "attributes": attrs})

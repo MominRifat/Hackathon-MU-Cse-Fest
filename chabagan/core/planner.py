@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
 from chabagan.core.actions import LADDER, ProposedAction, revert_actions
@@ -117,7 +117,7 @@ def plan_id_for(incident_ref: str, revision: int) -> str:
 
 def build_plan(attribution: Attribution, blast: Optional[BlastRadius], policy: SafetyPolicy, ctx: SafetyContext,
                incident_ref: str, revision: int = 1, failed: Iterable[ProposedAction] = (),
-               refused_keys: Iterable[str] = ()) -> Plan:
+               refused_keys: Iterable[str] = (), reopen_count: int = 0) -> Plan:
     failed = list(failed)
     failed_keys = {a.idempotency_key for a in failed}
     failed_outcomes = {(a.target, a.field, a.to_value) for a in failed}
@@ -125,6 +125,8 @@ def build_plan(attribution: Attribution, blast: Optional[BlastRadius], policy: S
     chosen: list[ProposedAction] = []
     skipped: list[str] = []
     for action in candidates(attribution, blast):
+        if reopen_count > 0:
+            action = replace(action, idempotency_key=f"{action.idempotency_key}:r{reopen_count}")
         if action.idempotency_key in failed_keys:
             skipped.append(f"{action.action} ({action.idempotency_key}) already failed verification")
         elif (action.target, action.field, action.to_value) in failed_outcomes:

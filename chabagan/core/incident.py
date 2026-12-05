@@ -386,7 +386,9 @@ class IncidentService:
 
     def _plan_actions(self, st: IncidentState, bundle: ScenarioBundle, an: Analysis) -> dict[str, ProposedAction]:
         attr = self._attribution(st, bundle, an)
-        acts = {a.idempotency_key: a for a in candidates(attr, an.blast)}
+        cands = [replace(a, idempotency_key=f"{a.idempotency_key}:r{st.reopen_count}")
+                 if st.reopen_count > 0 else a for a in candidates(attr, an.blast)]
+        acts = {a.idempotency_key: a for a in cands}
         for e in st.events:  # human edits of a plan step are corrections: the edited action gets its own key
             if e.event_type in ("plan_edited", "correction_reused") and e.data["original_key"] in acts:
                 orig = acts[e.data["original_key"]]
@@ -516,6 +518,25 @@ class IncidentService:
         ])
         return st.attribution
 
+    def decline_attribution(self, incident_id: str, actor: str, role: str, reason: str) -> dict:
+        if not reason or not reason.strip():
+            raise InvalidInput("reason is required", detail="state why the attribution is declined")
+        st = self._state(incident_id)
+        self._human(actor, role, "decline an attribution")
+        if st.status not in (S_ATTRIBUTED, NEEDS_REVIEW, PLANNING):
+            raise InvalidTransition(f"{incident_id} is {st.status}; cannot decline attribution from {st.status}",
+                                    state=st.status)
+        self._append(st, [NewEvent("cause_declined", actor, role, reason,
+                                   {**dict(st.attribution), "declined_by": actor, "reason": reason}, NEEDS_REVIEW)])
+        return st.attribution
+
+    def send_to_review(self, incident_id: str, actor: str, role: str, reason: str) -> None:
+        if not reason or not reason.strip():
+            raise InvalidInput("reason is required", detail="state why the incident is moved to review")
+        st = self._state(incident_id)
+        self._human(actor, role, "move incident to review")
+        self._append(st, [NewEvent("status_changed", actor, role, reason, {"reason": reason}, NEEDS_REVIEW)])
+
     def change_severity(self, incident_id: str, actor: str, role: str, severity: str, reason: str) -> None:
         if severity not in SEVERITIES:
             raise InvalidInput(f"severity {severity!r} is not valid", detail=f"use one of {', '.join(SEVERITIES)}")
@@ -552,7 +573,7 @@ class IncidentService:
                                   idempotency_key=f"platform:{c.change_ref}")
                    for c in bundle.evidence.changes if c.source == "platform"]
         plan = build_plan(attr, an.blast, self._policy(), self._safety_ctx(st, bundle), st.incident_id,
-                          self._plan_revision(st), failed, st.refused_actions)
+                          self._plan_revision(st), failed, st.refused_actions, reopen_count=st.reopen_count)
         plan, reused = self._reuse_corrections(st, bundle, plan)
         record = {"plan_id": plan.plan_id, "revision": self._plan_revision(st), "outcome": plan.outcome,
                   "steps": [_decision_record(s) | ({"learned_from": reused[s.action.idempotency_key]}
@@ -579,9 +600,13 @@ class IncidentService:
             reason = "no untried remediation remains" if primary is None else (
                 f"{primary.action.action} was refused: " + "; ".join(r.reason for r in primary.decision.refused))
             if primary is not None:
+                kill_only = bool(primary.decision.refused) and all(
+                    r.guard == "autonomy-level" and "kill switch is on" in r.reason
+                    for r in primary.decision.refused)
                 events.append(NewEvent("action_refused", actor, role, reason, {
                     "idempotency_key": primary.action.idempotency_key, "action": primary.action.action,
-                    "target": primary.action.target, "permanent": True, "blocking": _blocking(primary.decision)}))
+                    "target": primary.action.target, "permanent": not kill_only,
+                    "blocking": _blocking(primary.decision)}))
             events.append(self._escalation(st, actor, role, an, attr, reason, plan))
         elif plan.outcome == "await_approval":
             events.append(NewEvent("approval_requested", actor, role,
@@ -642,6 +667,14 @@ class IncidentService:
                                 tuple(sorted(set(ctx.approvals) | {key})))
         return evaluate(action, self._policy(), ctx)
 
+    def _approval_expired(self, st: IncidentState) -> Optional[str]:
+        req = next((e for e in reversed(st.events) if e.event_type == "approval_requested"), None)
+        if req is None or not req.data.get("expires_at"):
+            return None
+        if self.clock.now() >= datetime.fromisoformat(req.data["expires_at"]):
+            return str(req.data["expires_at"])
+        return None
+
     def decide_approval(self, incident_id: str, key: str, actor: str, role: str, decision: str = "approve",
                         note: str = "") -> dict:
         if decision not in ("approve", "reject", "escalate"):
@@ -655,6 +688,12 @@ class IncidentService:
             raise InvalidTransition(f"{incident_id} is {st.status}, not {AWAITING_APPROVAL}",
                                     detail="there is no pending approval to decide", state=st.status)
         bundle, an = self._scenario(st.scenario)
+        if decision == "approve" and (exp := self._approval_expired(st)) is not None:
+            self._append(st, [self._escalation(st, self.settings.agent_actor, "platform", an,
+                                               self._attribution(st, bundle, an),
+                                               f"approval for {key} expired at {exp}")])
+            raise InvalidTransition(f"approval for {key} expired at {exp}",
+                                    detail="the approval window closed; incident escalated", state=st.status)
         if decision == "reject":
             self._append(st, [NewEvent("action_rejected", actor, role, note or "rejected by approver",
                                        {"idempotency_key": key}, NEEDS_REVIEW)])
@@ -751,14 +790,23 @@ class IncidentService:
 
     def _admit(self, st: IncidentState, step: dict, key: str, actor: str, role: str):
         """Steps 4 and 5 of execution: the safety chain and the state precondition. Raises on refusal."""
+        if (exp := self._approval_expired(st)) is not None and key in st.approvals:
+            bundle, an = self._scenario(st.scenario)
+            self._append(st, [self._escalation(st, self.settings.agent_actor, "platform", an,
+                                               self._attribution(st, bundle, an),
+                                               f"approval for {key} expired at {exp}")])
+            raise InvalidTransition(f"approval for {key} expired at {exp}",
+                                    detail="the approval window closed before execution", state=st.status)
         # 4. authorisation and approval
         d = self._decide(st, key)
         if not d.may_execute_automatically:
             blocking = _blocking(d)
+            kill_only = d.verdict == REFUSE and bool(d.refused) and all(
+                r.guard == "autonomy-level" and "kill switch is on" in r.reason for r in d.refused)
             self._append(st, [NewEvent("action_refused", actor, role,
                                        "; ".join(b["reason"] for b in blocking),
                                        {"idempotency_key": key, "action": step["action"], "target": step["target"],
-                                        "permanent": d.verdict == REFUSE, "blocking": blocking})])
+                                        "permanent": d.verdict == REFUSE and not kill_only, "blocking": blocking})])
             if d.verdict == REFUSE:
                 raise ActionRefused(f"{step['action']} on {step['target']} is refused",
                                     detail="; ".join(r.reason for r in d.refused), state=st.status)
@@ -988,6 +1036,23 @@ class IncidentService:
         st = self._state(incident_id)
         self._append(st, [NewEvent(event_type, actor, "agent", note, data)])
 
+    def record_reading(self, incident_id: str, outcome: Mapping[str, Any]) -> dict:
+        """Store the model's reading of the evidence (Section 7). It never approves or executes anything:
+        when it disagrees with an unconfirmed attribution the incident goes to a human reviewer."""
+        st = self._state(incident_id)
+        actor = self.settings.agent_actor
+        reading = outcome.get("reading")
+        note = (reading["narrative"] if reading
+                else f"model reading {outcome.get('status')}: {outcome.get('reason')}")[:300]
+        events = [NewEvent("evidence_read", actor, "platform", note, dict(outcome))]
+        diffs = list(outcome.get("disagreements") or [])
+        if diffs and st.status == S_ATTRIBUTED and not st.attribution_confirmed:
+            reason = ("the model's reading and the attribution disagree; a reviewer decides: " + "; ".join(diffs))[:500]
+            events.append(NewEvent("status_changed", actor, "platform", reason,
+                                   {"reason": reason, "raised_by": "model reading"}, NEEDS_REVIEW))
+        self._append(st, events)
+        return dict(outcome)
+
     def decision_for(self, incident_id: str, key: str) -> str:
         """The safety chain's verdict for a plan step under the current policy and approvals (read only)."""
         st = self._state(incident_id)
@@ -1028,6 +1093,7 @@ class IncidentService:
             "approvals": sorted(st.approvals), "executed": list(st.executed.values()),
             "verification": st.verification, "closure": st.closure, "previous_closures": st.previous_closures,
             "budget_consumed": st.budget_consumed, "escalations": st.escalations,
+            "reading": next((dict(e.data) for e in reversed(st.events) if e.event_type == "evidence_read"), None),
             "history": self.history(incident_id, _state=st),
         }
 

@@ -30,10 +30,10 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     DETECTED: frozenset({ATTRIBUTING}),
     ATTRIBUTING: frozenset({ATTRIBUTED, NEEDS_REVIEW}),
     NEEDS_REVIEW: frozenset({ATTRIBUTING}),
-    ATTRIBUTED: frozenset({PLANNING}),
-    PLANNING: frozenset({AWAITING_APPROVAL, EXECUTING, ESCALATED}),
+    ATTRIBUTED: frozenset({PLANNING, NEEDS_REVIEW}),
+    PLANNING: frozenset({AWAITING_APPROVAL, EXECUTING, ESCALATED, NEEDS_REVIEW}),
     AWAITING_APPROVAL: frozenset({EXECUTING, NEEDS_REVIEW, ESCALATED}),  # timeout escalates
-    EXECUTING: frozenset({VERIFYING, ESCALATED}),
+    EXECUTING: frozenset({VERIFYING, ESCALATED, NEEDS_REVIEW}),
     VERIFYING: frozenset({RESOLVED, PLANNING, ESCALATED}),
     RESOLVED: frozenset({ATTRIBUTING}),  # reopen, preserving the closure
     ESCALATED: frozenset({PLANNING}),  # a human resumes
@@ -45,7 +45,7 @@ PROCESSING_EVENTS = frozenset({
     "plan_proposed", "approval_requested", "action_executed", "action_replayed", "action_refused",
     "recovery_verified", "verification_failed", "incident_escalated", "safety_preview",
     "closure_refused", "status_changed", "processing_failed", "agent_step", "input_flagged",
-    "agent_stopped",
+    "agent_stopped", "evidence_read",
 })
 DECISION_EVENTS = frozenset({
     "attribution_confirmed", "attribution_corrected", "action_approved", "action_rejected",
@@ -92,6 +92,7 @@ class IncidentState:
     previous_closures: list[Mapping[str, Any]] = field(default_factory=list)
     budget_consumed: Optional[float] = None
     remediation_attempts: int = 0
+    reopen_count: int = 0
     refused_actions: list[str] = field(default_factory=list)
     escalations: list[Mapping[str, Any]] = field(default_factory=list)
     events: list[HistoryEvent] = field(default_factory=list)
@@ -167,4 +168,7 @@ def fold(incident_id: str, events: list[HistoryEvent]) -> IncidentState:
                 st.previous_closures.append(st.closure)
             st.closure = None
             st.verification = None
+            st.approvals = set()
+            st.plan = {}
+            st.reopen_count += 1
     return st

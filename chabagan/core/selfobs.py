@@ -107,8 +107,8 @@ class SpanRecorder:
         by: dict[str, list[float]] = {}
         for s in spans:
             by.setdefault(s.name.split(".")[0], []).append(s.ms)
-        return {k: {"count": len(v), "p95_ms": _pct(v, 0.95)} for k, v in sorted(by.items())} | {
-            "_export": {"exported": self.exported, "errors": self.export_errors}}
+        return {k: {"count": len(v), "avg_ms": round(sum(v) / len(v), 2), "p95_ms": _pct(v, 0.95)}
+                for k, v in sorted(by.items())} | {"_export": {"exported": self.exported, "errors": self.export_errors}}
 
 
 def _pct(values: list[float], q: float) -> Optional[float]:
@@ -137,6 +137,7 @@ class RequestStats:
     def __init__(self, clock: Clock, keep_minutes: int = 180):
         self.clock = clock
         self.buckets: deque[dict] = deque(maxlen=keep_minutes)
+        self._recent: deque[tuple[float, int, float]] = deque(maxlen=5000)
         self._lock = threading.Lock()
         self.by_route: dict[str, dict] = {}
         # cumulative since start, for /metrics (14B): counters never reset while the instance lives
@@ -170,8 +171,14 @@ class RequestStats:
                     "count": self._count, "sli": dict(self._sli), "excluded": dict(self._excluded)}
 
     def record(self, route: str, status: int, ms: float) -> None:
-        minute = self.clock.now().replace(second=0, microsecond=0)
+        now = self.clock.now()
+        minute = now.replace(second=0, microsecond=0)
+        ts = now.timestamp()
         with self._lock:
+            self._recent.append((ts, int(status), float(ms)))
+            cutoff = ts - 60.0
+            while self._recent and self._recent[0][0] < cutoff:
+                self._recent.popleft()
             if not self.buckets or self.buckets[-1]["minute"] != minute:
                 self.buckets.append({"minute": minute, "total": 0, "errors": 0, "slow": 0, "ms": []})
             b = self.buckets[-1]
@@ -184,6 +191,20 @@ class RequestStats:
             r["count"] += 1
             r["errors"] += status >= 500
             r["ms"].append(ms)
+
+    def recent_http(self, window_seconds: int = 60) -> dict:
+        ts = self.clock.now().timestamp()
+        cutoff = ts - window_seconds
+        with self._lock:
+            while self._recent and self._recent[0][0] < cutoff:
+                self._recent.popleft()
+            items = list(self._recent)
+            total = self._count
+        elapsed = min(float(window_seconds), max(1.0, ts - items[0][0])) if items else float(window_seconds)
+        errors_5xx = sum(1 for _, st, _ in items if st >= 500)
+        mean_ms = round(sum(m for _, _, m in items) / len(items), 1) if items else 0.0
+        return {"window_seconds": int(round(elapsed)), "rate_per_second": round(len(items) / elapsed, 2),
+                "recent_count": len(items), "total": total, "errors_5xx": errors_5xx, "recent_mean_ms": mean_ms}
 
     def window(self, minutes: int) -> dict:
         cut = self.clock.now().replace(second=0, microsecond=0) - timedelta(minutes=minutes - 1)
