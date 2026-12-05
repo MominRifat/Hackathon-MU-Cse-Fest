@@ -46,11 +46,14 @@ flowchart LR
 
 ## 4. Architecture Decision Records (ADRs)
 
+The statement asks for five, with one on how remediation avoids fighting the GitOps controller (ADR-0005) and
+one on how guardrails are enforced outside the model (ADR-0004). There are six.
+
 | ADR | Decision | File |
 |---|---|---|
 | ADR-0001 | Hexagonal core isolated to Python stdlib | [0001-hexagonal-architecture.md](adr/0001-hexagonal-architecture.md) |
 | ADR-0002 | Append-only event-sourced incident lifecycle | [0002-event-sourced-incident-lifecycle.md](adr/0002-event-sourced-incident-lifecycle.md) |
 | ADR-0003 | Three-signal evidence gate & explicit abstention | [0003-three-signal-evidence-gate.md](adr/0003-three-signal-evidence-gate.md) |
 | ADR-0004 | Deterministic guardrails & kill switch outside the model | [0004-guardrails-outside-the-model.md](adr/0004-guardrails-outside-the-model.md) |
-| ADR-0005 | Transactional outbox, leases & GitOps sagas | [0005-transactional-outbox-and-gitops-saga.md](adr/0005-transactional-outbox-and-gitops-saga.md) |
+| ADR-0005 | Remediation through Git, so the platform does not fight the GitOps controller (saga, outbox, leases) | [0005-transactional-outbox-and-gitops-saga.md](adr/0005-transactional-outbox-and-gitops-saga.md) |
 | ADR-0006 | Self-observing platform & telemetry failover | [0006-self-observing-platform-and-failover.md](adr/0006-self-observing-platform-and-failover.md) |

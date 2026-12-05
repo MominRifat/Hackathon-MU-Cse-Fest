@@ -152,8 +152,8 @@ flowchart LR
 
 ## Where the language model is used (statement Section 7)
 
-Set `CHABAGAN_REASONER=llm` and the `LLM_*` values in `.env` (see `.env.example`; any OpenAI-compatible
-endpoint or a local Ollama). The model then does the four jobs a phrase table cannot:
+Set `CHABAGAN_REASONER=llm` and the `LLM_*` values in `.env` (see `.env.example`: a local Ollama model, or
+any OpenAI-compatible endpoint). The model then does the four jobs a phrase table cannot:
 
 | Job | Where | What uses it |
 |---|---|---|
@@ -185,6 +185,7 @@ SEV-2, confined to the canary subset.
 | `scripts` | Demonstrations and benchmarks listed above |
 | `tests` | Unit, contract, architecture, concurrency and API tests |
 | `docs/EVIDENCE.md` | Rules of evidence |
+| `submission` | What to hand in: demo script, C4 diagrams, architecture decision records, readiness check |
 | `seed` | The recorded state a clone starts from (see Run it) |
 | `pset_final` | The organisers' statement and fixtures, unmodified |
 
@@ -195,8 +196,9 @@ SEV-2, confined to the canary subset.
 - **Runtime libraries.** FastAPI, Uvicorn, Pydantic and PyYAML (versions pinned in `requirements.txt`).
   Tests and lint use pytest, httpx and ruff (`requirements-dev.txt`). The console is one static HTML file
   with no front-end framework or CDN.
-- **Language model.** Optional and not bundled: any OpenAI-compatible endpoint (we used Groq) or a local
-  Ollama, configured in `.env`. Nothing else leaves the machine. Without it the platform runs on the phrase
+- **Language model.** Optional and not bundled. We used `llama3.2:3b`, an open-weight model run locally with
+  Ollama (`ollama pull llama3.2:3b`), so nothing leaves the machine. Any OpenAI-compatible endpoint works as
+  well; both are configured in `.env`. Without it the platform runs on the phrase
   table and says so.
 - **Optional services.** Prometheus, Tempo, Loki, Grafana and the OpenTelemetry Collector from the
   organisers' stack, only for the live-telemetry adapters. No paid service is required.
@@ -205,6 +207,12 @@ SEV-2, confined to the canary subset.
 
 ## Limits
 
+- Observed with the model (`llama3.2:3b`, 2026-12-05, scenario A): its narrative named the right cause (the
+  `ledger-service` connection pool, change CFG-014) but wrote the old pool size as 100 where the recorded change
+  says 200. The checks on the reply catch unknown services, changes and evidence ids, not a wrong figure inside
+  free text, so the narrative is shown as the model's reading next to the recorded change and no decision is
+  taken from it. On a laptop with no GPU one incident takes about 50 seconds with the model loaded, and a model
+  that is not loaded exceeds the 30-second limit, so the first reading falls back to the phrase table.
 - The monitored cluster is modelled, as stated above.
 - Roles are not verified in the default demo mode: any caller can state any role. Operator tokens (above) close
   that, but they are shared secrets from the environment, not single sign-on.
