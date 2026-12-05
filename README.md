@@ -118,6 +118,30 @@ flowchart LR
 - **Honest about missing telemetry.** Telemetry paths fail over automatically; when all fail the
   platform goes read-only instead of acting on stale data.
 
+## Where the language model is used (statement Section 7)
+
+Set `CHABAGAN_REASONER=llm` and the `LLM_*` values in `.env` (see `.env.example`; any OpenAI-compatible
+endpoint or a local Ollama). The model then does the four jobs a phrase table cannot:
+
+| Job | Where | What uses it |
+|---|---|---|
+| Map an unstructured proxy log line to a mesh failure mode | `adapters/reasoning/reader.py` `read()` | The attribution's log signal (`core/attribution.py`) |
+| Read the diff, commit message and author: mistake or deliberate mitigation | `core/reading.py` | A change read as deliberate sends the incident to a reviewer |
+| Name the failing caller, the constrained callee and the siblings not involved | `core/reading.py` | A different callee than the attribution sends the incident to a reviewer |
+| Write the operator narrative with what is still unknown | `core/reading.py` | Incident page, history (`evidence_read`), post-incident review |
+
+The model drives the workflow in one direction only: it can make the platform more careful. Its reply is
+checked before use (JSON shape, known services, recorded changes and evidence ids only, no probability
+figures); a log line flagged as a possible prompt injection is read with the phrase table instead. It can
+never approve or execute, and confirmation, approval and every safety guard apply unchanged. When the model
+is unreachable the circuit breaker opens, the phrase table is used, and the incident page and `/health` say
+so. `POST /incidents/{id}/reading` asks the model again.
+
+Burn-rate tiers: a tier fires when both windows are over its threshold, and a tier is evaluated only when the
+data held covers its short window. The long window may be filled by the stated assumption (`long_window_fill`).
+On the 5-minute fixtures this means tier 1 (1 h / 5 min, 14.4x) decides: scenario B at 7x does not page and is
+SEV-2, confined to the canary subset.
+
 ## Layout
 
 | Path | Contents |
