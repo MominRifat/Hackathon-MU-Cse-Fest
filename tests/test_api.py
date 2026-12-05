@@ -131,3 +131,100 @@ def test_part2_endpoints_and_port_swap(tmp_path):
     assert_error(c.post("/telemetry/adapters", json={"port": "metrics", "adapter": "influx"}), 422, "INVALID_INPUT")
     switched = c.post("/telemetry/adapters", json={"port": "traces", "adapter": "tempo"}).json()
     assert switched["ports"]["traces"] == "tempo"
+    patched = c.patch("/config/adapters", json={"port": "logs", "adapter": "loki"}).json()
+    assert patched["ports"]["logs"] == "loki"
+
+
+def test_platform_health_and_config_endpoints(tmp_path):
+    c, _ = client(tmp_path)
+    c.get("/scenarios")
+    res = c.get("/platform")
+    assert res.status_code == 200
+    body = res.json()
+    assert {"outbox", "actions", "http", "alerts", "api_instances", "workers", "pipeline"} <= set(body)
+    assert body["http"]["store_healthy"] is True
+    assert body["http"]["total"] >= 1
+    assert any(a["alert"] == "WorkerHeartbeatStale" for a in body["alerts"])
+    assert body["instance"] in body["api_instances"]
+    assert "autonomy" in c.get("/config/autonomy").json()
+    assert "ports" in c.get("/config/adapters").json()
+
+
+def test_phase1_reopen_fresh_approval_and_new_key(tmp_path):
+    c, _ = client(tmp_path)
+    iid = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    c.post(f"/incidents/{iid}/attribution", json=SRE)
+    p1 = c.post(f"/incidents/{iid}/plans", json={}).json()["plan"]
+    k1 = p1["steps"][0]["idempotency_key"]
+    assert p1["outcome"] == "await_approval"
+    c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": k1})
+    exec1 = c.post(f"/incidents/{iid}/actions", json={**IC, "idempotency_key": k1}).json()
+    assert not exec1.get("replayed") and exec1["applied"] is True
+    assert c.post(f"/incidents/{iid}/verification", json={}).json()["recovered"] is True
+    assert c.post(f"/incidents/{iid}/closure", json=IC).status_code == 200
+    assert c.get(f"/incidents/{iid}").json()["status"] == "RESOLVED"
+
+    reopened = c.post(f"/incidents/{iid}/reopen", json={**SRE, "reason": "regression returned"}).json()
+    assert reopened["status"] == "ATTRIBUTED" and len(reopened["previous_closures"]) == 1
+    c.post(f"/incidents/{iid}/attribution", json=SRE)
+    p2_res = c.post(f"/incidents/{iid}/plans", json={}).json()
+    p2 = p2_res["plan"]
+    k2 = p2["steps"][0]["idempotency_key"]
+    assert p2["outcome"] == "await_approval" and k2 != k1 and p2_res["incident"]["status"] == "AWAITING_APPROVAL"
+    c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": k2})
+    exec2 = c.post(f"/incidents/{iid}/actions", json={**IC, "idempotency_key": k2}).json()
+    assert not exec2.get("replayed") and exec2["idempotency_key"] == k2
+    assert c.post(f"/incidents/{iid}/verification", json={}).json()["recovered"] is True
+    assert c.post(f"/incidents/{iid}/closure", json=IC).status_code == 200
+    assert c.get(f"/incidents/{iid}").json()["status"] == "RESOLVED"
+
+
+def test_phase1_expired_approval_and_worker_tick(tmp_path):
+    c, platform = client(tmp_path)
+    iid = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    c.post(f"/incidents/{iid}/attribution", json=SRE)
+    plan = c.post(f"/incidents/{iid}/plans", json={}).json()["plan"]
+    key = plan["steps"][0]["idempotency_key"]
+    # Advance clock past approval timeout (15 minutes default)
+    platform.clock.advance(minutes=60)
+    assert_error(c.post(f"/incidents/{iid}/approvals", json={**IC, "idempotency_key": key}), 409, "APPROVAL_EXPIRED")
+    assert c.get(f"/incidents/{iid}").json()["status"] == "ESCALATED"
+
+    # Worker meta_tick also expires pending approvals
+    iid2 = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    c.post(f"/incidents/{iid2}/attribution", json=SRE)
+    c.post(f"/incidents/{iid2}/plans", json={})
+    platform.clock.advance(minutes=60)
+    platform.meta_tick()
+    assert c.get(f"/incidents/{iid2}").json()["status"] == "ESCALATED"
+
+
+def test_phase1_history_lookup_and_kill_switch_retry_and_human_decline(tmp_path):
+    c, _ = client(tmp_path)
+    # 1.3: toggling kill switch writes CONTROL stream; /history/{key} must skip CONTROL
+    c.post("/control/kill-switch", json={**IC, "on": True, "reason": "drill"})
+    iid = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    c.post(f"/incidents/{iid}/attribution", json=SRE)
+    # 1.4: plan under kill switch escalates, but refusal is NOT permanent
+    p_ks = c.post(f"/incidents/{iid}/plans", json={}).json()["plan"]
+    assert p_ks["outcome"] == "escalate"
+    key = p_ks["steps"][0]["idempotency_key"]
+    assert c.get(f"/history/{key}").json()[0]["incident"] == iid
+
+    # Resume and turn kill switch off -> same key is retried on next plan!
+    c.post("/control/kill-switch", json={**IC, "on": False, "reason": "drill over"})
+    p_ok = c.post(f"/incidents/{iid}/resume", json={**SRE, "note": "retry after kill switch off"}).json()
+    assert p_ok["outcome"] == "await_approval" and key in [s["idempotency_key"] for s in p_ok["steps"]]
+
+    # 1.5: decline attribution + PATCH status=NEEDS_REVIEW
+    iid2 = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    assert_error(c.post(f"/incidents/{iid2}/attribution", json={**SRE, "decision": "decline", "note": ""}),
+                 422, "INVALID_INPUT")
+    dec = c.post(f"/incidents/{iid2}/attribution",
+                 json={**SRE, "decision": "decline", "note": "metrics/logs do not match"}).json()
+    assert dec["status"] == "NEEDS_REVIEW" and not dec["attribution_confirmed"]
+
+    iid3 = c.post("/incidents", json={"scenario": "A"}).json()["id"]
+    patched = c.patch(f"/incidents/{iid3}",
+                      json={**SRE, "status": "NEEDS_REVIEW", "reason": "needs human check"}).json()
+    assert patched["status"] == "NEEDS_REVIEW"

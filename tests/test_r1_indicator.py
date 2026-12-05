@@ -126,8 +126,11 @@ def test_objective_change_recomputes_without_reingest(slo):
     loose = evaluate_ladder(res, loose_slo)
     assert strict.single_window.burn == pytest.approx(5.0)
     assert loose.single_window.burn == pytest.approx(0.5)
-    assert {t.tier for t in strict.fired} == {3, 4}
-    assert loose.fired == ()
+    # 5x is below 14.4x; tiers 2-4 need a short window the 5-minute fixture does not hold
+    assert strict.fired == () and loose.fired == ()
+    _, a, _ = _run("A", False, slo)
+    assert {t.tier for t in evaluate_ladder(a, slo).fired} == {1}  # 142x pages
+    assert evaluate_ladder(a, loose_slo).fired == ()  # 14.2x at 99% is below 14.4x
     assert error_budget(res, loose_slo).allowed_failures == pytest.approx(
         10 * error_budget(res, slo).allowed_failures
     )
@@ -139,3 +142,12 @@ def test_disabled_rule_is_reported_not_hidden(slo):
     report = res.exclusion("mesh-local-rate-limit")
     assert not report.enabled and report.removed_requests == 0
     assert res.user_error_rate == pytest.approx(9105 / 30000)
+
+
+def test_canary_scenario_does_not_page(slo):
+    """B: 181 / 25,920 = 0.7%, a 7x burn, below the 14.4x page threshold (Appendix C)."""
+    _, res, _ = _run("B", False, slo)
+    lad = evaluate_ladder(res, slo)
+    assert lad.single_window.burn == pytest.approx(7.0, abs=0.05)
+    assert not lad.pages and lad.fired == ()
+    assert [t.evaluable for t in lad.tiers] == [True, False, False, False]

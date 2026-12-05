@@ -51,7 +51,8 @@ class LLMReasoner:
 
     def _post(self, url: str, body: dict, headers: dict) -> dict:
         req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                     headers={"Content-Type": "application/json", **headers})
+                                     headers={"Content-Type": "application/json", "User-Agent": "cha-bagan-ops/1.0",
+                                              **headers})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
                 return json.loads(res.read().decode())
@@ -59,9 +60,12 @@ class LLMReasoner:
             raise ReasoningUnavailable(f"{self.provider} at {self.endpoint}: {exc}") from exc
 
     def propose(self, request: ReasoningRequest) -> ReasoningOutput:
-        if not self.model or self.model == "CHANGE_ME":
+        return self.chat(self.messages(request))
+
+    def chat(self, messages: list[dict]) -> ReasoningOutput:
+        """One JSON-object completion. Used by the agent (propose) and by the evidence reader."""
+        if not self.model or self.model in ("CHANGE_ME", "your-model-name"):
             raise ReasoningUnavailable("no model configured (set LLM_MODEL in .env)")
-        messages = self.messages(request)
         if self.provider == "ollama":
             res = self._post(f"{self.endpoint}/api/chat", {"model": self.model, "messages": messages,
                                                             "stream": False, "format": "json",

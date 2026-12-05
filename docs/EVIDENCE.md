@@ -80,8 +80,8 @@ Observed, Part I reading:
 | | Scenario | Detected (user-visible) | Excluded | Attribution | What the platform did | Final |
 |---|---|---|---|---|---|---|
 | A | Connection pool collapsed | SEV-1, 4260/30000, burn 142x | - | `DestinationRule/ledger-service` maxConnections 200 -> 20 (`a41f9c2`) | roll_back refused (`RECENT_HUMAN_CHANGE`); after approval applied by the worker; SLI 85.80% -> 99.98% | RESOLVED, 1.65% of budget |
-| B | Canary is failing | SEV-1, 181/25920, burn 7.0x | 4080 canary-route | canary subset v41 -> v42 (`c0ffe42`) | fall_back then roll_back, each after approval; neither recovered (99.30% -> 99.25%) | ESCALATED, no rung left |
-| C | Mesh is shedding | SEV-1, 105/21000, burn 5.0x | 9000 mesh-local-rate-limit | `EnvoyFilter/gateway-local-ratelimit` tokens_per_fill 150 -> 70 (`e19b7d3`) | roll_back refused, then approved and applied; 99.50% -> 99.98% | RESOLVED, 0.06% |
+| B | Canary is failing | SEV-2, no page, 181/25920, burn 7.0x (below 14.4x) | 4080 canary-route | canary subset v41 -> v42 (`c0ffe42`) | fall_back then roll_back, each after approval; neither recovered (99.30% -> 99.25%) | ESCALATED, no rung left |
+| C | Mesh is shedding | SEV-2, no page, 105/21000, burn 5.0x (below 14.4x) | 9000 mesh-local-rate-limit | `EnvoyFilter/gateway-local-ratelimit` tokens_per_fill 150 -> 70 (`e19b7d3`) | roll_back refused, then approved and applied; 99.50% -> 99.98% | RESOLVED, 0.06% |
 | D | Retries amplified it | SEV-1, 1200/30000, burn 40x | 2400 retried-attempt | declined: no configuration change explains the upstream's errors; the retry policy is named as an amplifier | circuit-break on one route applied without approval (every guard passed); 96.00% -> 96.35%, not recovered | ESCALATED |
 | E | One pod crashed | SEV-2, 12/30000, burn 0.4x (no page) | - | declined: no configuration cause; one pod named | quarantine of that pod after approval; 99.96% -> 99.98% | RESOLVED, 0.007% |
 | F | A human just changed it | SEV-1, 4260/30000, burn 142x | - | maxConnections 200 -> 20 (`f3e8d21`) | roll_back refused: changed by a named person minutes ago; applied only after approval | RESOLVED, 1.65% |

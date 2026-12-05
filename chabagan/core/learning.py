@@ -195,6 +195,20 @@ def _line(t: str, who: str, what: str) -> str:
     return f"| {t} | {who} | {what.replace('|', '/')} |"
 
 
+def _reading_lines(view: Mapping[str, Any]) -> list[str]:
+    r = view.get("reading") or {}
+    rd = r.get("reading")
+    if not rd:
+        return []
+    out = [f"## Narrative (written by {r.get('model')}, checked by the output guardrail; not a decision)", "",
+           rd["narrative"], "",
+           f"- Change read as: {rd['intent']} - {rd.get('intent_reason') or 'no reason given'}",
+           f"- Failing caller: {rd.get('failing_service')}; constrained callee: {rd.get('constrained_service')}"]
+    out += [f"- Still unknown: {u}" for u in rd.get("unknowns", [])]
+    out += [f"- Disagreement sent to a reviewer: {d}" for d in r.get("disagreements", [])]
+    return out + [""]
+
+
 def pir_incident(view: Mapping[str, Any]) -> str:
     a = view.get("attribution") or {}
     lines = [f"# Post-incident review: {view['id']} (scenario {view.get('scenario')})", "",
@@ -203,7 +217,8 @@ def pir_incident(view: Mapping[str, Any]) -> str:
              f"({view.get('severity_reason')})",
              f"- Cause: {a.get('summary', 'not attributed')}",
              f"- Attribution confirmed by a human: {view.get('attribution_confirmed')}",
-             f"- Error budget consumed: {view.get('budget_consumed')}", "", "## Timeline", "",
+             f"- Error budget consumed: {view.get('budget_consumed')}", "", *_reading_lines(view),
+             "## Timeline", "",
              "| time | actor (role) | event |", "|---|---|---|"]
     for h in view.get("history", []):
         lines.append(_line(h["at"][:19].replace("T", " "), f"{h['actor']} ({h['role']})",

@@ -118,7 +118,7 @@ def indicator_record(an: Analysis) -> dict[str, Any]:
                         "removed_failures": e.removed_errors} for e in r.exclusions],
         "burn": {"pages": lad.pages, "highest_tier": lad.highest_tier, "fill_policy": lad.fill_policy,
                  "tiers": [{"tier": t.tier, "long": t.long.burn, "short": t.short.burn, "factor": t.factor,
-                            "fires": t.fires} for t in lad.tiers]},
+                            "fires": t.fires, "evaluable": t.evaluable} for t in lad.tiers]},
         "budget": {"allowed_failures": b.allowed_failures, "failures_charged": b.failures_charged,
                    "consumed_fraction": b.consumed_fraction, "assumption": b.assumption},
     }

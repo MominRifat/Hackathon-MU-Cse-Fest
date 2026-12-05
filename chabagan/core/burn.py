@@ -16,6 +16,7 @@ from chabagan.core.indicator import PATH_METRICS, IndicatorResult
 from chabagan.core.slo import FILL_CLEAN, FILL_SAME_RATE, SLOConfig
 
 BASIS_MEASURED = "measured"
+BASIS_COUNTER = "whole-window counter"
 
 
 @dataclass(frozen=True)
@@ -41,9 +42,18 @@ class TierResult:
     short: WindowBurn
 
     @property
+    def evaluable(self) -> bool:
+        """A tier is "sustained over both windows". The long window may be filled by the
+        stated assumption (Section 17 item 5), but the short window must be held: five
+        minutes of data cannot show a burn sustained over 30 minutes. Scenario B at 7x
+        is therefore below the page threshold, as the statement's Appendix C works out."""
+        return self.short.basis in (BASIS_MEASURED, BASIS_COUNTER)
+
+    @property
     def fires(self) -> bool:
         return (
-            self.long.burn is not None
+            self.evaluable
+            and self.long.burn is not None
             and self.short.burn is not None
             and self.long.burn >= self.factor
             and self.short.burn >= self.factor
@@ -95,7 +105,7 @@ def _window(result: IndicatorResult, seconds: float, slo: SLOConfig) -> WindowBu
         if result.path == PATH_METRICS:
             # One counter value covers the whole window; it cannot be split.
             total, errors = result.user_total, result.user_errors
-            basis = BASIS_MEASURED if seconds == span else "whole-window counter"
+            basis = BASIS_MEASURED if seconds == span else BASIS_COUNTER
         else:
             cutoff = result.window.end.timestamp() - seconds
             pts = [p for p in result.points if p.timestamp.timestamp() >= cutoff]

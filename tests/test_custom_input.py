@@ -147,6 +147,35 @@ def test_custom_data_survives_a_restart_and_does_not_join_the_fixtures(tmp_path)
         assert c2.post("/incidents", json={"scenario": missing}).status_code == 404
 
 
+def test_custom_omit_signals_declines_attribution(tmp_path):
+    c, _ = client(tmp_path)
+    base_summary = {
+        "title": "Pool cap with missing trace",
+        "total_requests": 10000,
+        "failed_requests": 1200,
+        "failure": "pool_overflow",
+        "upstream": "ledger-service",
+        "change": {
+            "object_kind": "DestinationRule",
+            "object_name": "ledger-service",
+            "field": "trafficPolicy.connectionPool.tcp.maxConnections",
+            "previous_value": "200",
+            "current_value": "20",
+        },
+    }
+    sc_no_trace = c.post("/scenarios/custom", json={"summary": {**base_summary, "omit_traces": True}}).json()
+    inc1 = c.post("/incidents", json={"scenario": sc_no_trace["id"]}).json()
+    assert inc1["status"] == "NEEDS_REVIEW"
+    assert inc1["attribution"]["status"] == "declined"
+    assert inc1["attribution"]["evidence"]["spans"] == []
+
+    sc_no_log = c.post("/scenarios/custom", json={"summary": {**base_summary, "omit_logs": True}}).json()
+    inc2 = c.post("/incidents", json={"scenario": sc_no_log["id"]}).json()
+    assert inc2["status"] == "NEEDS_REVIEW"
+    assert inc2["attribution"]["status"] == "declined"
+    assert inc2["attribution"]["evidence"]["logs"] == []
+
+
 def test_every_request_excluded_opens_without_a_burn_rate(tmp_path):
     """All traffic on an excluded subset: zero user-visible requests, so the burn rate is undefined, not a crash."""
     c, _ = client(tmp_path)

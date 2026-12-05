@@ -298,8 +298,22 @@ class SqliteEventStore:
         for status, kind, n in rows:
             by.setdefault(status, {})[kind] = n
         oldest = (now - datetime.fromisoformat(ready)).total_seconds() if ready else 0.0
-        return {"depth": sum(by.get("pending", {}).values()), "oldest_ready_age_seconds": round(max(0.0, oldest), 1),
+        claimed = sum(by.get("claimed", {}).values())
+        pending = sum(by.get("pending", {}).values())
+        return {"depth": pending + claimed, "pending": pending, "claimed": claimed,
+                "oldest_ready_age_seconds": round(max(0.0, oldest), 1),
                 "by_status": by, "done": sum(by.get("done", {}).values()), "dead": sum(by.get("dead", {}).values())}
+
+    def action_counts(self) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT event_type, COUNT(*) FROM history "
+                "WHERE event_type IN ('action_executed', 'action_refused', 'action_replayed') "
+                "GROUP BY event_type").fetchall()
+            dead = self._conn.execute("SELECT COUNT(*) FROM outbox WHERE status = 'dead'").fetchone()[0]
+        counts = {r[0]: int(r[1]) for r in rows}
+        return {"executed": counts.get("action_executed", 0), "failed": int(dead),
+                "refused": counts.get("action_refused", 0), "replayed": counts.get("action_replayed", 0)}
 
     # ------------------------------------------------------------------ heartbeats (dead-man's switch)
 
