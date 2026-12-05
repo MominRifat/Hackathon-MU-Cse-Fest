@@ -209,7 +209,7 @@
   /* --- medium and small windows: the inbox and the incident take turns instead of sharing the width.
      The inbox fills the page until an incident is opened; "All incidents" on the incident goes back. */
   .back-list { display: none; margin-bottom: 12px; }
-  @media (max-width: 1520px) {
+  @media (max-width: 1700px) {  /* covers a 1920 display at 125% scaling (1536 wide) */
     .workspace.with-queue { grid-template-columns: minmax(0, 1fr); }
     .workspace.with-queue.has-detail .queue { display: none; }
     .workspace.with-queue:not(.has-detail) #detail { display: none; }
@@ -243,6 +243,29 @@
     .head { flex-wrap: wrap; } .head > .grow { flex-basis: 60%; }
     .kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .kv > div:nth-child(even) { margin-bottom: 8px; }
   }
+
+  /* --- system architecture: a 3D scene drawn on a canvas, with the explanation beside it */
+  .arch-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+  .arch-stage { position: relative; height: clamp(460px, 70vh, 760px); overflow: hidden; touch-action: none; cursor: grab; border-right: 1px solid var(--line);
+    background: radial-gradient(700px 380px at 20% 0%, rgba(16, 185, 129, .10), transparent 65%), radial-gradient(640px 400px at 90% 100%, rgba(99, 102, 241, .12), transparent 65%), var(--surface-2); }
+  .arch-stage.drag { cursor: grabbing; }
+  .arch-stage canvas { width: 100%; height: 100%; display: block; }
+  .arch-hint { position: absolute; left: 14px; top: 12px; font-size: 12px; color: var(--muted); pointer-events: none; }
+  .arch-tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .arch-tools label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--line-2); border-radius: 99px; padding: 3px 10px; }
+  .arch-tools input[type=range] { width: 90px; padding: 0; accent-color: var(--brand); }
+  .arch-side { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; max-height: clamp(460px, 70vh, 760px); }
+  .arch-side h4 { margin: 0 0 4px; font-size: 14px; }
+  .arch-side p { margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+  .arch-side code { font-size: 11.5px; }
+  .arch-box { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 13px; background: var(--surface-2); }
+  .arch-box.step { border-left: 3px solid var(--brand); }
+  .arch-box .num { font: 700 11px var(--mono); color: var(--brand-ink); letter-spacing: .04em; }
+  .arch-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .arch-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; font-size: 12px; color: var(--ink-2); }
+  .arch-legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .arch-steps { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
+  @media (max-width: 1100px) { .arch-body { grid-template-columns: minmax(0, 1fr); } .arch-stage { border-right: 0; border-bottom: 1px solid var(--line); } .arch-side { max-height: none; } }
 
   /* ============================================================ 3. Components */
   input, select, button, textarea { font: inherit; color: inherit; }
@@ -499,6 +522,8 @@
       <button class="rail-link" data-nav="platform"><svg class="i"><use href="#i-pulse"/></svg>Platform health</button>
       <button class="rail-link" data-nav="releases"><svg class="i"><use href="#i-layers"/></svg>Releases</button>
       <button class="rail-link" data-nav="controls"><svg class="i"><use href="#i-shield"/></svg>Safety controls</button>
+      <div class="rail-group">Understand</div>
+      <button class="rail-link" data-nav="architecture"><svg class="i"><use href="#i-layers"/></svg>System architecture</button>
       <div class="rail-group">Elsewhere</div>
       <a class="rail-link" id="navGrafana" href="http://localhost:3001/d/chabagan-ops" target="_blank" rel="noopener"><svg class="i"><use href="#i-chart"/></svg>Grafana<svg class="i ext"><use href="#i-ext"/></svg></a>
       <a class="rail-link" href="/docs" target="_blank" rel="noopener"><svg class="i"><use href="#i-book"/></svg>API reference<svg class="i ext"><use href="#i-ext"/></svg></a>
@@ -749,6 +774,7 @@ const VIEWS = {
   platform:  { title: "Platform health", sub: "the platform watches itself, and stays readable while the monitored service is down", fn: () => startPlatformPoll() },
   releases:  { title: "Releases",        sub: "Rolling release and rollback of this application",              fn: () => releasesView() },
   controls:  { title: "Safety controls", sub: "Kill switch, autonomy levels and telemetry paths. Humans only.", fn: () => controlsView() },
+  architecture: { title: "System architecture", sub: "Every layer of the platform in 3D, and the path one incident takes through it", fn: () => architectureView() },
 };
 function go(path) { if (location.hash === "#/" + path) route(); else location.hash = "#/" + path; }
 let platformTimer = null;
@@ -1702,6 +1728,272 @@ async function sagaAbort(id) {
 }
 
 /* ============================================================ 4.9 Releases (14A) */
+/* ============================================================ System architecture
+   A 3D scene on one canvas: five decks stacked in space, a block for each part, and lit packets travelling the
+   connections. Nothing here is a business rule: the model below only describes what the repository contains. */
+const ARCH = {
+  /* bottom to top */
+  layers: [
+    { id: "out",  name: "Outside the platform", note: "what it reads and where it writes", tone: "slate" },
+    { id: "adp",  name: "Adapters",             note: "all I/O, each behind a port",        tone: "violet" },
+    { id: "core", name: "Core",                 note: "standard library only",              tone: "brand" },
+    { id: "edge", name: "Processes",            note: "two API instances and a worker",     tone: "info" },
+    { id: "ppl",  name: "People",               note: "a human approves every action",      tone: "accent" },
+  ],
+  nodes: [
+    { id: "op",   l: 4, x: -170, z: 0,   label: "On-call engineer", what: "The SRE on call or the incident commander. Confirms the attribution, approves or rejects each action, closes the incident, and holds the kill switch.", files: ["config/platform.yaml"] },
+    { id: "ui",   l: 4, x: 150,  z: 0,   label: "Operator console", what: "This page. One HTML file with no build step. It holds no rules: every status, verdict and number on screen comes from an API response.", files: ["adapters/api/static/index.html"] },
+    { id: "api1", l: 3, x: -250, z: -40, label: "API · api-1", what: "FastAPI instance. Validates the request, resolves who is calling (demo role or bearer token), and calls the core. Exposes /health, /ready and /metrics.", files: ["adapters/api/app.py", "adapters/api/auth.py"] },
+    { id: "api2", l: 3, x: 20,   z: 60,  label: "API · api-2", what: "A second instance on the same store. Either one can serve any request, which is what makes a rolling release and a failover possible.", files: ["adapters/api/app.py", "bootstrap.py"] },
+    { id: "wrk",  l: 3, x: 290,  z: -40, label: "Outbox worker", what: "Claims queued work with a lease, runs it, and records the result. A crashed worker loses its lease and another one picks the message up. Writes a heartbeat every loop.", files: ["worker.py", "core/worker.py"] },
+    { id: "ind",  l: 2, x: -340, z: -95, label: "Indicator · burn rate", what: "Computes the user-visible error ratio two independent ways (requests and traces), applies the exclusions, and evaluates the burn-rate ladder to decide whether to page.", files: ["core/indicator.py", "core/burn.py", "core/exclusions.py", "core/blast.py"] },
+    { id: "attr", l: 2, x: -115, z: -95, label: "Attribution gate", what: "Names a cause only when metrics, logs and a recorded change agree. If they do not, it abstains and the incident goes to a human as NEEDS REVIEW.", files: ["core/attribution.py", "core/correlate.py", "core/evidence.py", "core/mechanism.py"] },
+    { id: "read", l: 2, x: 115,  z: -95, label: "Evidence reading", what: "The optional model's reading of the logs, the diff and the trace. Its reply is checked before use, and it can only make the platform more careful, never less.", files: ["core/reading.py", "core/agent.py", "core/guardrails.py"] },
+    { id: "self", l: 2, x: 340,  z: -95, label: "Self-observation", what: "The platform watches itself: spans, its own SLO, a dead-man's switch on the worker, and failover between telemetry paths. With no telemetry left it goes read-only.", files: ["core/selfobs.py", "core/failover.py", "core/resilience.py"] },
+    { id: "plan", l: 2, x: -230, z: 85,  label: "Planner", what: "Proposes the least invasive step that addresses the attributed cause, with its rollback and the evidence it rests on.", files: ["core/planner.py", "core/actions.py"] },
+    { id: "safe", l: 2, x: 0,    z: 85,  label: "Safety guards", what: "Eight deterministic guards outside the model: human-recency, emergency, self-heal ownership, sync window, idempotency, blast radius, autonomy level and approval. Any one can stop an action.", files: ["core/safety.py", "core/guardrails.py"] },
+    { id: "life", l: 2, x: 230,  z: 85,  label: "Incident lifecycle", what: "The event-sourced state machine. An incident is the replay of its events, so its history cannot be edited, and a repeated request returns the original outcome.", files: ["core/incident.py", "core/lifecycle.py", "core/recovery.py"] },
+    { id: "tsrc", l: 1, x: -340, z: 70,  label: "Telemetry source", what: "Serves metrics, logs, traces and change revisions to the core through one port, from fixtures, operator-supplied data or live backends.", files: ["adapters/telemetry_source.py", "adapters/fixture/", "adapters/live/backends.py", "adapters/custom_source.py"] },
+    { id: "rsn",  l: 1, x: -170, z: -90, label: "Reasoner", what: "The language model behind a circuit breaker. When it is unreachable the deterministic rules reasoner answers instead, and the output is labelled degraded.", files: ["adapters/reasoning/guarded.py", "adapters/reasoning/llm.py", "adapters/reasoning/rules.py", "adapters/reasoning/reader.py"] },
+    { id: "gpr",  l: 1, x: 0,    z: 70,  label: "GitOps adapter", what: "Turns an approved action into a field-level pull request and follows it through CI, merge and sync. Each step of the saga can be compensated.", files: ["adapters/git_pr.py", "adapters/gitops_sim.py", "core/gitsaga.py"] },
+    { id: "ntf",  l: 1, x: 170,  z: -90, label: "Notifier · OTLP", what: "Sends notifications to a webhook and the platform's own spans to an OpenTelemetry collector.", files: ["adapters/notifier.py", "adapters/otlp.py", "adapters/otel_export.py"] },
+    { id: "db",   l: 1, x: 340,  z: 70,  label: "SQLite event store", what: "History, idempotency records, the outbox and heartbeats in one database. An event and the work it causes are written in the same transaction.", files: ["adapters/store_sqlite.py"] },
+    { id: "tel",  l: 0, x: -340, z: 70,  label: "Prometheus · Loki · Tempo", what: "The monitored service's telemetry backends. In the demonstration these are the organisers' fixtures.", files: ["pset_final/fixtures", "pset_final/stack"] },
+    { id: "llm",  l: 0, x: -170, z: -90, label: "Language model", optional: true, what: "Optional and untrusted. Any OpenAI-compatible endpoint or a local Ollama. The platform runs without it.", files: [".env.example"] },
+    { id: "git",  l: 0, x: 0,    z: 70,  label: "GitOps repository", what: "Where the desired state lives. A GitOps controller applies it, and may revert a direct write, which is why remediation goes through Git.", files: ["data/gitops"] },
+    { id: "hook", l: 0, x: 170,  z: -90, label: "Webhook · collector", what: "Where notifications and spans are delivered.", files: ["config/platform.yaml"] },
+    { id: "graf", l: 0, x: 340,  z: 70,  label: "Prometheus + Grafana", what: "Scrapes the platform's own /metrics, shows the dashboard, and fires three alerts, even when the platform itself is down.", files: ["deploy/observability/"] },
+  ],
+  /* kind: req (a person's request), tel (telemetry), dec (a decision), llm (the optional model), run (execution), obs (self-observation) */
+  links: [
+    ["op", "ui", "req"], ["ui", "api1", "req"], ["ui", "api2", "req"], ["api1", "life", "req"], ["api2", "life", "req"],
+    ["tel", "tsrc", "tel"], ["tsrc", "ind", "tel"], ["tsrc", "attr", "tel"], ["tsrc", "self", "obs"],
+    ["ind", "attr", "dec"], ["attr", "plan", "dec"], ["plan", "safe", "dec"], ["safe", "life", "dec"],
+    ["attr", "read", "llm"], ["read", "rsn", "llm"], ["rsn", "llm", "llm"], ["read", "life", "llm"],
+    ["life", "db", "run"], ["db", "wrk", "run"], ["wrk", "gpr", "run"], ["gpr", "git", "run"], ["wrk", "ntf", "run"], ["ntf", "hook", "run"],
+    ["api1", "graf", "obs"], ["wrk", "self", "obs"], ["self", "ntf", "obs"],
+  ],
+  kinds: { req: ["accent", "A person's request"], tel: ["info", "Telemetry"], dec: ["brand", "A decision"], llm: ["violet", "Optional model"], run: ["warn", "Execution"], obs: ["slate", "Self-observation"] },
+  steps: [
+    { t: "Detect", d: "Telemetry comes in through one port. The indicator is computed two independent ways, exclusions are applied, and the burn-rate ladder decides whether this pages.", on: ["tel>tsrc", "tsrc>ind"], nodes: ["tel", "tsrc", "ind"] },
+    { t: "Attribute", d: "A cause is named only when metrics, logs and a recorded change agree. Otherwise the platform abstains and hands the incident to a human.", on: ["tsrc>attr", "ind>attr"], nodes: ["tsrc", "ind", "attr"] },
+    { t: "Read the evidence", d: "If a model is configured it reads the logs, the diff and the trace. Its reply is validated, and a disagreement sends the incident to a reviewer. Without a model, the rules reasoner answers.", on: ["attr>read", "read>rsn", "rsn>llm", "read>life"], nodes: ["attr", "read", "rsn", "llm"] },
+    { t: "Plan and guard", d: "The planner proposes the least invasive step. Eight deterministic guards check it. The model has no way around them, and the kill switch stops everything.", on: ["attr>plan", "plan>safe", "safe>life"], nodes: ["plan", "safe", "life"] },
+    { t: "A human approves", d: "The on-call engineer approves, rejects or escalates from the console. An approval that times out escalates. Nothing is ever approved automatically.", on: ["op>ui", "ui>api1", "ui>api2", "api1>life", "api2>life"], nodes: ["op", "ui", "api1", "api2", "life"] },
+    { t: "Execute through Git", d: "The event and the work it causes are stored in one transaction. The worker claims the work with a lease and opens a field-level pull request. A repeated request changes nothing.", on: ["life>db", "db>wrk", "wrk>gpr", "gpr>git"], nodes: ["life", "db", "wrk", "gpr", "git"] },
+    { t: "Verify and close", d: "Recovery is measured from the same telemetry that raised the incident. If it did not recover, the step is rolled back or the incident escalates. People are notified either way.", on: ["tel>tsrc", "tsrc>ind", "wrk>ntf", "ntf>hook", "life>db"], nodes: ["ind", "life", "wrk", "ntf", "hook"] },
+    { t: "Watch itself", d: "Every stage is a span and every instance exports /metrics. A stalled worker, a page burn, and a reverted write each raise an alert. When all telemetry paths fail the platform goes read-only.", on: ["tsrc>self", "wrk>self", "self>ntf", "api1>graf"], nodes: ["self", "graf", "wrk", "api1"] },
+  ],
+};
+const ARCH_DECK = { w: 940, d: 400 }, ARCH_BOX = { w: 118, d: 74, h: 30 }, ARCH_VIEW = { yaw: -0.5, pitch: 0.36, zoom: 1, gap: 185 };
+const archReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function architectureView() {
+  const st = S.arch || (S.arch = { ...ARCH_VIEW, step: -1, play: !archReduced(), spin: !archReduced(), sel: null, hover: null, phase: 0, since: 0 });
+  const rows = ARCH.layers.slice().reverse().map((L) => {
+    const li = ARCH.layers.indexOf(L);
+    return `<tr><td><b>${esc(L.name)}</b><div class="muted small">${esc(L.note)}</div></td><td>${ARCH.nodes.filter(n => n.l === li).map(n => `<button class="ghost sm" style="margin:0 4px 4px 0" onclick="archSelect('${n.id}')">${esc(n.label)}</button>`).join("")}</td></tr>`;
+  }).join("");
+  page(`<section class="card">
+    <header class="card-h"><h3>The whole platform, layer by layer</h3><div class="right" id="archLive"></div></header>
+    <div class="arch-body">
+      <div class="arch-stage" id="archStage">
+        <canvas id="archCanvas" role="img" aria-label="Three-dimensional diagram of the platform: people, processes, core, adapters and outside systems, with the connections between them. The same content is in the table below."></canvas>
+        <div class="arch-hint">Drag to turn · click a block to see what it does</div>
+        <div class="arch-tools">
+          <label>Spread <input type="range" id="archGap" min="110" max="280" value="${st.gap}" aria-label="Distance between layers"></label>
+          <button class="ghost sm" id="archOut" title="Zoom out" aria-label="Zoom out">−</button>
+          <button class="ghost sm" id="archIn" title="Zoom in" aria-label="Zoom in">+</button>
+          <button class="ghost sm" id="archSpin"></button>
+          <button class="ghost sm" id="archReset">Reset view</button>
+        </div>
+      </div>
+      <aside class="arch-side">
+        <div id="archStep"></div>
+        <div id="archInfo"></div>
+        <div><h4>Connections</h4><div class="arch-legend" id="archLegend"></div></div>
+      </aside>
+    </div>
+    <div class="arch-steps pills" id="archSteps"></div>
+  </section>
+  ${card("What is in each layer", `<div class="scroll"><table><tr><th style="width:240px">Layer</th><th>Parts (click one to find it in the scene)</th></tr>${rows}</table></div>
+    <p class="muted small" style="margin:12px 0 0">The rule that holds this together: <code>chabagan/core</code> imports only the standard library, and every database, HTTP call, file and model sits in <code>chabagan/adapters</code> behind a port. <code>tests/test_architecture.py</code> fails the build if that is broken.</p>`)}`);
+
+  const canvas = $("archCanvas"), stage = $("archStage");
+  $("archGap").oninput = (e) => { st.gap = +e.target.value; };
+  $("archIn").onclick = () => { st.zoom = Math.min(1.9, st.zoom * 1.15); };
+  $("archOut").onclick = () => { st.zoom = Math.max(0.6, st.zoom / 1.15); };
+  $("archSpin").onclick = () => { st.spin = !st.spin; archPanel(); };
+  $("archReset").onclick = () => { Object.assign(st, ARCH_VIEW, { phase: 0 }); $("archGap").value = ARCH_VIEW.gap; };
+  let drag = null;
+  const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); stage.classList.add("drag"); };
+  canvas.onpointermove = (e) => {
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY;
+      st.yaw += dx * 0.006; st.pitch = Math.max(0.18, Math.min(1.15, st.pitch + dy * 0.004));
+      if (drag.moved > 6 && st.spin) { st.spin = false; archPanel(); }
+    } else {
+      const hit = archHit(st, ...at(e));
+      if (hit !== st.hover) { st.hover = hit; stage.style.cursor = hit ? "pointer" : ""; }
+    }
+  };
+  canvas.onpointerup = (e) => {
+    stage.classList.remove("drag");
+    if (drag && drag.moved < 6) { st.sel = archHit(st, ...at(e)); archPanel(); }
+    drag = null;
+  };
+  canvas.onpointerleave = () => { st.hover = null; stage.style.cursor = ""; };
+  archPanel();
+  api("GET", "/health").then(h => { if ($("archLive")) $("archLive").innerHTML = chip(h.instance) + " " + chip("reasoner: " + h.reasoner, h.reasoner === "llm" ? "violet" : "") + " " + chip(h.incidents + " incidents", "info") + " " + chip("store " + h.store, h.store === "ok" ? "ok" : "bad"); }).catch(() => {});
+
+  let last = performance.now();
+  const frame = (now) => {
+    if (!canvas.isConnected) return;                       /* the view was left: stop drawing */
+    const dt = Math.min(64, now - last); last = now;
+    if (!document.hidden) {
+      if (st.spin && !drag) st.phase += dt * 0.00032;
+      if (st.play) { st.since += dt; if (st.since > 6500) { st.since = 0; st.step = (st.step + 1) % ARCH.steps.length; archPanel(); } }
+      archDraw(canvas, st, now);
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+function archSelect(id) { const st = S.arch; if (!st) return; st.sel = id; archPanel(); $("archStage")?.scrollIntoView({ behavior: "smooth", block: "center" }); }
+function archStepGo(i) { const st = S.arch; st.step = i; st.play = false; st.since = 0; archPanel(); }
+function archPlay() { const st = S.arch; st.play = !st.play; st.since = 0; if (st.play && st.step < 0) st.step = 0; archPanel(); }
+
+/* the side panel, the step bar and the button labels: redrawn when the step or the selection changes */
+function archPanel() {
+  const st = S.arch; if (!$("archSteps")) return;
+  const s = ARCH.steps[st.step], n = ARCH.nodes.find(x => x.id === st.sel);
+  const files = (xs) => `<div class="arch-files">${xs.map(f => `<code>${esc(f)}</code>`).join("")}</div>`;
+  $("archSteps").innerHTML = `<button class="${st.play ? "on" : ""}" onclick="archPlay()" title="Walk through one incident, step by step">${st.play ? "❚❚ Pause" : "▶ Play the incident path"}</button>
+    <button class="${st.step < 0 ? "on" : ""}" onclick="archStepGo(-1)">All connections</button>
+    ${ARCH.steps.map((x, i) => `<button class="${i === st.step ? "on" : ""}" onclick="archStepGo(${i})">${i + 1}. ${esc(x.t)}</button>`).join("")}`;
+  $("archStep").innerHTML = s
+    ? `<div class="arch-box step"><div class="num">STEP ${st.step + 1} OF ${ARCH.steps.length}</div><h4>${esc(s.t)}</h4><p>${esc(s.d)}</p></div>`
+    : `<div class="arch-box step"><div class="num">ALL CONNECTIONS</div><h4>Five layers, one direction of dependency</h4><p>Requests come down from people, telemetry comes up from outside, and both meet in a core that knows nothing about HTTP, SQL or any vendor. Press play to follow one incident.</p></div>`;
+  $("archInfo").innerHTML = n
+    ? `<div class="arch-box"><div class="num">${esc(ARCH.layers[n.l].name.toUpperCase())}${n.optional ? " · OPTIONAL" : ""}</div><h4>${esc(n.label)}</h4><p>${esc(n.what)}</p>${files(n.files)}</div>`
+    : `<p class="muted small">No block selected. Click one in the scene, or in the table below.</p>`;
+  $("archLegend").innerHTML = Object.values(ARCH.kinds).map(([tone, text]) => `<span><i style="background:${archColor(tone)}"></i>${esc(text)}</span>`).join("");
+  $("archSpin").textContent = st.spin ? "Stop turning" : "Turn slowly";
+}
+
+/* colours come from the design tokens, so the scene follows the theme */
+function archColor(tone) {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  return tone === "slate" ? v("--muted") : tone === "warn" ? v("--warn") : v("--" + tone) || v("--muted");
+}
+function archRgba(hex, a) {
+  let h = String(hex).replace("#", ""); if (h.length === 3) h = h.split("").map(c => c + c).join("");
+  const n = parseInt(h, 16); return isNaN(n) ? hex : `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, ${a})`;
+}
+function archMix(hex, to, t) {
+  const p = (x) => { let h = String(x).replace("#", ""); if (h.length === 3) h = h.split("").map(c => c + c).join(""); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  const a = p(hex), b = p(to); return `rgb(${a.map((c, i) => Math.round(c + (b[i] - c) * t)).join(", ")})`;
+}
+function archHit(st, x, y) {
+  for (const h of (st.hits || []).slice().reverse()) if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h.id;
+  return null;
+}
+
+function archDraw(canvas, st, now) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const theme = document.documentElement.getAttribute("data-theme");
+  if (st.theme !== theme || !st.pal) {
+    st.theme = theme;
+    st.pal = { ink: archColor("ink"), muted: archColor("muted"), surface: archColor("surface"), line: archColor("line-2"), dark: theme === "dark" };
+    for (const t of ["slate", "violet", "brand", "info", "accent", "warn"]) st.pal[t] = archColor(t);
+  }
+  const P = st.pal, yaw = st.yaw + Math.sin(st.phase) * 0.34, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+  const top = (ARCH.layers.length - 1) / 2, fit = Math.min(w / 1240, h / (st.gap * 4 * cp + 640 * sp + 150)) * st.zoom;
+  const pr = (x, y, z) => { const x1 = x * cy - z * sy, z1 = x * sy + z * cy, y2 = y * cp + z1 * sp, z2 = z1 * cp - y * sp, k = 1700 / (1700 + z2) * fit; return [w / 2 + x1 * k, h / 2 + 8 - y2 * k, z2, k]; };
+  const ly = (l) => (l - top) * st.gap;
+  const poly = (pts, fill, stroke, lw = 1) => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } };
+  const step = ARCH.steps[st.step], lit = new Set(step ? step.on : []), litNodes = new Set(step ? step.nodes : []);
+  const byId = Object.fromEntries(ARCH.nodes.map(n => [n.id, n]));
+  const anchor = (n) => [n.x, ly(n.l) + ARCH_BOX.h / 2, n.z];
+  st.hits = [];
+
+  const drawLink = ([a, b, kind], pass) => {
+    const A = byId[a], B = byId[b], on = !step || lit.has(a + ">" + b), col = P[ARCH.kinds[kind][0]];
+    const p0 = anchor(A), p1 = anchor(B), lift = A.l === B.l ? 46 : 0, N = 18, pts = [];
+    for (let i = 0; i <= N; i++) { const t = i / N; pts.push(pr(p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t + Math.sin(Math.PI * t) * lift, p0[2] + (p1[2] - p0[2]) * t)); }
+    if (pass === "line") {
+      g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+      g.setLineDash(kind === "llm" ? [5, 5] : []);
+      g.strokeStyle = archRgba(col, on ? (step ? 0.95 : 0.5) : 0.11); g.lineWidth = on && step ? 2.4 : 1.3; g.stroke(); g.setLineDash([]);
+    } else if (on) {
+      const count = step ? 3 : 2, speed = step ? 0.00042 : 0.00024;
+      for (let i = 0; i < count; i++) {
+        const t = (now * speed + i / count + (a.charCodeAt(0) + b.charCodeAt(1)) * 0.07) % 1, f = t * N, j = Math.min(N - 1, Math.floor(f)), u = f - j;
+        const x = pts[j][0] + (pts[j + 1][0] - pts[j][0]) * u, y = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * u, r = (step ? 4.2 : 3) * Math.max(0.7, pts[j][3] / fit);
+        g.shadowColor = col; g.shadowBlur = step ? 14 : 8; g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
+        g.shadowBlur = 0; g.fillStyle = "rgba(255,255,255,.85)"; g.beginPath(); g.arc(x, y, r * 0.42, 0, 6.2832); g.fill();
+      }
+    }
+  };
+
+  const labels = [];
+  ARCH.layers.forEach((L, li) => {
+    const y = ly(li), col = P[L.tone], hw = ARCH_DECK.w / 2, hd = ARCH_DECK.d / 2;
+    const c = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([x, z]) => pr(x, y, z));
+    /* the deck: a soft shadow below it, the plate, and a grid drawn in perspective */
+    poly(c.map(p => [p[0], p[1] + 10 * p[3]]), archRgba(P.dark ? "#000000" : "#101828", P.dark ? 0.22 : 0.05));
+    poly(c, archRgba(col, P.dark ? 0.13 : 0.09), archRgba(col, 0.6), 1.2);
+    g.strokeStyle = archRgba(col, 0.13); g.lineWidth = 1; g.beginPath();
+    for (let x = -hw + 94; x < hw; x += 94) { const a = pr(x, y, -hd), b = pr(x, y, hd); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); }
+    for (let z = -hd + 100; z < hd; z += 100) { const a = pr(-hw, y, z), b = pr(hw, y, z); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); }
+    g.stroke();
+    /* links that stay on this deck, then its blocks from far to near, then the links that rise from it */
+    ARCH.links.filter(k => byId[k[0]].l === li && byId[k[1]].l === li).forEach(k => drawLink(k, "line"));
+    ARCH.nodes.filter(n => n.l === li).map(n => ({ n, z: pr(n.x, y, n.z)[2] })).sort((a, b) => b.z - a.z).forEach(({ n }) => {
+      const bw = ARCH_BOX.w / 2, bd = ARCH_BOX.d / 2, hot = litNodes.has(n.id), picked = st.sel === n.id || st.hover === n.id, dim = step && !hot && !picked;
+      const lo = [[-bw, -bd], [bw, -bd], [bw, bd], [-bw, bd]].map(([x, z]) => pr(n.x + x, y, n.z + z)), hi = [[-bw, -bd], [bw, -bd], [bw, bd], [-bw, bd]].map(([x, z]) => pr(n.x + x, y + ARCH_BOX.h, n.z + z));
+      const alpha = dim ? 0.3 : 1; g.globalAlpha = alpha;
+      [0, 1, 2, 3].map(i => ({ q: [lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]], z: (lo[i][2] + lo[(i + 1) % 4][2]) / 2, i })).sort((a, b) => b.z - a.z)
+        .forEach(({ q, i }) => poly(q, archMix(col, "#000000", i % 2 ? 0.34 : 0.5), archRgba(col, 0.5), 0.6));
+      if (hot || picked) { g.shadowColor = col; g.shadowBlur = 22 + Math.sin(now * 0.005) * 6; }
+      poly(hi, archMix(col, "#ffffff", hot || picked ? 0.3 : 0.1), archRgba("#ffffff", 0.45), 1);
+      g.shadowBlur = 0; g.globalAlpha = 1;
+      const tp = pr(n.x, y + ARCH_BOX.h, n.z);
+      labels.push({ n, x: tp[0], y: tp[1] - 12 * tp[3], k: tp[3], col, hot, picked, dim });
+    });
+    ARCH.links.filter(k => Math.min(byId[k[0]].l, byId[k[1]].l) === li && byId[k[0]].l !== byId[k[1]].l).forEach(k => drawLink(k, "line"));
+    /* the deck's name hangs beside its left-most corner */
+    const left = c.reduce((m, p) => p[0] < m[0] ? p : m);
+    g.textAlign = "right"; g.textBaseline = "alphabetic";
+    g.font = "700 12.5px system-ui, sans-serif"; const tw = g.measureText(L.name.toUpperCase()).width;
+    const tx = Math.max(tw + 8, left[0] - 12);
+    g.fillStyle = P.dark ? archMix(col, "#ffffff", 0.35) : archMix(col, "#000000", 0.15); g.fillText(L.name.toUpperCase(), tx, left[1] + 2);
+    g.font = "500 11px system-ui, sans-serif"; g.fillStyle = P.muted; g.fillText(L.note, Math.max(g.measureText(L.note).width + 8, left[0] - 12), left[1] + 17);
+  });
+  ARCH.links.forEach(k => drawLink(k, "dots"));
+
+  /* labels stand upright and always face the viewer; drawn last so nothing covers them */
+  labels.sort((a, b) => (a.picked - b.picked) || (a.hot - b.hot)).forEach((L) => {
+    const size = Math.max(10.5, Math.min(13, 12 * L.k / fit * Math.min(1.1, fit * 1.35)));
+    g.font = `600 ${size}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+    const text = L.n.label, tw = g.measureText(text).width, bw = tw + 16, bh = size + 9, x = L.x - bw / 2, y = L.y - bh;
+    g.globalAlpha = L.dim ? 0.42 : 1;
+    g.beginPath(); g.roundRect(x, y, bw, bh, 7);
+    g.fillStyle = L.hot || L.picked ? archMix(L.col, P.dark ? "#000000" : "#ffffff", P.dark ? 0.45 : 0.82) : archRgba(P.surface, 0.93); g.fill();
+    g.setLineDash(L.n.optional ? [4, 3] : []); g.strokeStyle = L.hot || L.picked ? L.col : archRgba(P.line, 0.9); g.lineWidth = L.picked ? 2 : 1; g.stroke(); g.setLineDash([]);
+    g.fillStyle = P.ink; g.fillText(text, L.x, y + bh / 2 + 0.5);
+    g.strokeStyle = archRgba(L.col, 0.7); g.lineWidth = 1; g.beginPath(); g.moveTo(L.x, y + bh); g.lineTo(L.x, L.y + 12 * L.k - 2); g.stroke();
+    g.globalAlpha = 1;
+    st.hits.push({ id: L.n.id, x: x - 4, y: y - 4, w: bw + 8, h: bh + 12 * L.k + 22 });
+  });
+}
+
 async function releasesView() {
   const r = await api("GET", "/releases");
   const tone = (s) => s === "COMPLETED" ? "ok" : s === "ROLLING" || s === "BAKING" ? "info" : "warn";
