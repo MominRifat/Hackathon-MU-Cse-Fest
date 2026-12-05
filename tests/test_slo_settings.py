@@ -39,7 +39,7 @@ def test_objective_change_recomputes_on_every_instance_without_touching_history(
     for inst in (c, other):
         after = evaluate(inst)
         assert after["requests_path"] == before["requests_path"]  # the same requests, counted the same way
-        assert peak(after) == pytest.approx(peak(before) / 10) and after["burn"]["highest_tier"] == 2
+        assert peak(after) == pytest.approx(peak(before) / 10) and after["burn"]["highest_tier"] is None  # 14.2x
         assert after["budget"]["consumed_fraction"] == pytest.approx(before["budget"]["consumed_fraction"] / 10)
         assert inst.get("/slo").json()["objective"] == 0.99
 

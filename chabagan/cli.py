@@ -89,10 +89,12 @@ def main(argv=None) -> int:
     print(f"\n== burn-rate ladder (request path; long-window fill: {ladder.fill_policy}) ==")
     print(f"  single window {ladder.single_window.label}: {_x(ladder.single_window.burn)}  (shown for comparison only)")
     for t in ladder.tiers:
+        verdict = (f"FIRES ({t.action})" if t.fires else "no" if t.evaluable
+                   else "not evaluated (short window not held)")
         print(
             f"  tier {t.tier}: long {t.long.label:>3} {_x(t.long.burn):>9} [{t.long.basis}]  "
             f"short {t.short.label:>3} {_x(t.short.burn):>9} [{t.short.basis}]  "
-            f"threshold {t.factor:g}x -> {'FIRES (' + t.action + ')' if t.fires else 'no'}"
+            f"threshold {t.factor:g}x -> {verdict}"
         )
     print(f"  decision: {'PAGE, tier ' + str(ladder.highest_tier) if ladder.pages else 'no page'}")
 
