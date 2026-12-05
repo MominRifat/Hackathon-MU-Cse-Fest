@@ -210,5 +210,6 @@ SEV-2, confined to the canary subset.
   that, but they are shared secrets from the environment, not single sign-on.
 - An approval request with no `decision` field is an approval (the caller, role and action key are still
   required and checked). A null, empty or unknown decision, and `acknowledged: false`, are refused.
-- The CI workflow is in the repository; its run on GitHub has not been checked from this machine.
-- `scripts/r17_demo.py` was rewritten during lint cleanup and has not been re-run since.
+- Docker demonstrations re-run on 2026-12-05: `scripts/r17_demo.py A` (one instance killed mid-incident, the
+  worker stopped and started, the action replayed once) and `scripts/observability_demo.py` (three alerts fired
+  and cleared). The release, latency and failover demonstrations were last run on 2026-12-04.

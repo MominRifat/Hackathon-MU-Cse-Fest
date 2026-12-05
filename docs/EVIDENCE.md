@@ -29,7 +29,7 @@ Prometheus, Grafana) is real, and results about it are **measured**.
 | Store | SQLite (WAL), one file shared by the API instances and the worker |
 | Fixtures | `pset_final/fixtures`, seed 20261203, unmodified. A second set regenerated with seed 7 (`pset_final/tools/make_fixtures.py`) is used to show nothing is hard-coded. |
 | Frozen commit | Each raw result file records the commit it ran on (`commit`, and `uncommitted_changes` where recorded). |
-| Dates | All runs below: 2026-12-04. |
+| Dates | Runs below: 2026-12-04, unless a line says 2026-12-05. |
 
 Raw result files are written under `data/` (not committed: they are reproduced by the script named in
 each section, and they contain local paths). The figures quoted here are copied from those files.
@@ -58,10 +58,12 @@ The live telemetry path and the failover need the reference stack as well; see `
 | Input validation at the boundary | Pydantic models on every request body; domain errors map to the Section 12 error contract (`tests/test_api.py`). | implemented |
 | Configuration externalised | `config/*.yaml` for SLOs, exclusions, ladder, safety policy, telemetry paths, releases; `.env.example` holds placeholders only; `.env` is git-ignored. | implemented |
 | Reproducible dependencies | Exact pins in `requirements.txt` and `requirements-dev.txt`. | implemented |
-| Lint check | `python -m ruff check .` (rules E, F, W, I, B; `ruff.toml`). Observed: `All checks passed!`. Also run in `.github/workflows/ci.yml`. | measured (lint); proposed (CI: the workflow is committed but no CI run is claimed here) |
+| Lint check | `python -m ruff check .` (rules E, F, W, I, B; `ruff.toml`). Observed: `All checks passed!`. Also run in `.github/workflows/ci.yml`: the run on GitHub for commit `f4414e5` completed successfully (run 13, 2026-12-05). | measured |
 | State-transition test asserting on history | Many; the clearest are `tests/test_r4_r6_incident.py::test_full_chain_closes_with_budget` and `tests/test_replay_integrity.py`. | implemented |
 
-Test suite: **202 passed** on the shipped fixtures and on seed 7 (`CHABAGAN_FIXTURES=<dir> python -m pytest -q tests`).
+Test suite: **468 passed** on the shipped fixtures (2026-12-05, about 6 minutes). An earlier state of the suite
+(202 tests, 2026-12-04) also passed on seed 7 (`CHABAGAN_FIXTURES=<dir> python -m pytest -q tests`); the seed 7
+run has not been repeated since.
 The suite includes the organisers' acceptance cases (`pset_final/tests/acceptance`).
 
 ## 2. Failure injection: the eight scenarios
@@ -122,7 +124,7 @@ the platform's own finding; a human might decide differently.
 
 | Claim | Evidence | Label |
 |---|---|---|
-| Two API instances behind a load balancer; worker separate; queued work resumes | `deploy/docker-compose.yml`, `scripts/r17_demo.py`; `tests/test_part2c.py` | implemented (the compose run is not re-measured in this document) |
+| Two API instances behind a load balancer; worker separate; queued work resumes | `deploy/docker-compose.yml`, `scripts/r17_demo.py A`, run 2026-12-05: api-1 killed mid-incident, six reads all answered by api-2 (1.09 s); execution queued with the worker stopped (alert 2 firing, outbox age 45 s); after the worker started the replay was answered `replayed` and the history holds one `action_executed` and one `action_replayed`; api-1 rejoined after restart. `tests/test_part2c.py` | measured |
 | Rolling release and rollback through the R5 path | `scripts/release_demo.py`, two runs passed; `deploy/release/README.md` | measured |
 | Good release | 384 user requests during the rollout, 0 failed | measured |
 | Bad release halted | 23 of 102 requests on v2 failed (22.5% against a 5% gate); second instance never received v2 | measured (the v2 defect is injected and declared in `config/releases.yaml`) |
