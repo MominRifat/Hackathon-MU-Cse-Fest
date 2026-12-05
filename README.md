@@ -57,6 +57,38 @@ result files of the demonstrations. A clone has no `data/` folder, so on its fir
 archive into `data/` and opens with the same incidents we have. After that `data/` is yours and is never
 overwritten. `CHABAGAN_SEED=0` starts empty instead; `python scripts/make_seed.py` packs the current `data/` again.
 
+**Reset and seed the demo data.** Everything the platform records lives under `data/` (the store
+`data/platform.db`, operator-supplied scenarios, local Git repositories for sagas, notifications). The eight
+baseline scenarios are fixtures in `pset_final/fixtures` and are always available; they are not stored.
+
+```bash
+# reset to our recorded runs: stop the server, remove data/, start again (seed/data.zip is unpacked)
+rm -rf data
+uvicorn chabagan.adapters.api.app:app --port 8000
+
+# reset to an empty store instead
+rm -rf data
+CHABAGAN_SEED=0 uvicorn chabagan.adapters.api.app:app --port 8000
+
+# seed an empty store: open one incident for each baseline scenario A to H
+for s in A B C D E F G H; do
+  curl -s -X POST localhost:8000/incidents -H 'content-type: application/json' -d "{\"scenario\": \"$s\"}" > /dev/null
+done
+```
+
+SLO settings changed from the console are part of the store. `POST /slo` with
+`{"actor": "...", "role": "sre-oncall", "reason": "...", "reset": true}` returns them to `config/slo.yaml`
+without removing anything. Demo roles: `sre-oncall` and `incident-commander` may confirm, approve and close;
+`service-owner` and the platform's own actor may not.
+
+**Identity.** With nothing configured the console and API are in demo mode: the actor and role are whatever
+the caller states, and are not verified (the statement asks for role switching, not identity management).
+`CHABAGAN_DEMO_LOCAL_ONLY=1` narrows demo mode to callers on the same machine. To bind roles to credentials, set
+`CHABAGAN_OPERATOR_TOKENS`
+(format in `.env.example`). Every request then needs `Authorization: Bearer <token>`, reads included; the
+role comes from the token, and a body that claims a different actor or role is refused with 403. The
+console shows a token field in that mode.
+
 ## Check it
 
 ```bash
@@ -155,6 +187,21 @@ SEV-2, confined to the canary subset.
 | `docs/EVIDENCE.md` | Rules of evidence |
 | `seed` | The recorded state a clone starts from (see Run it) |
 | `pset_final` | The organisers' statement and fixtures, unmodified |
+
+## Attribution and external dependencies
+
+- **Organiser material.** The problem statement, the baseline and corrected fixtures, the acceptance cases
+  and the observability stack under `pset_final/` are the organisers' and are used unmodified.
+- **Runtime libraries.** FastAPI, Uvicorn, Pydantic and PyYAML (versions pinned in `requirements.txt`).
+  Tests and lint use pytest, httpx and ruff (`requirements-dev.txt`). The console is one static HTML file
+  with no front-end framework or CDN.
+- **Language model.** Optional and not bundled: any OpenAI-compatible endpoint (we used Groq) or a local
+  Ollama, configured in `.env`. Nothing else leaves the machine. Without it the platform runs on the phrase
+  table and says so.
+- **Optional services.** Prometheus, Tempo, Loki, Grafana and the OpenTelemetry Collector from the
+  organisers' stack, only for the live-telemetry adapters. No paid service is required.
+- **AI coding assistants** were used during development for code, tests and review. The team reviewed and
+  ran what was committed; the model's role inside the application is described above.
 
 ## Limits
 
